@@ -10,6 +10,8 @@ interface PaymentState {
         status: "idle" | "loading" | "succeeded" | "failed";
         tokenStatus: "idle" | "loading" | "succeeded" | "failed";
         createCustomerStatus: "idle" | "loading" | "succeeded" | "failed";
+        /** Status of the get-customer-details (getPaymentMethods) fetch. */
+        methodsStatus: "idle" | "loading" | "succeeded" | "failed";
         error: string | null;
         cardRemoved: boolean;
 }
@@ -22,6 +24,7 @@ const initialState: PaymentState = {
         status: "idle",
         tokenStatus: "idle",
         createCustomerStatus: "idle",
+        methodsStatus: "idle",
         error: null,
         cardRemoved: false,
 }
@@ -161,6 +164,9 @@ export const PaymentSlice = createSlice({
                         state.status = "idle"; // ✅ Reset status
                         state.error = null;
                 },
+                resetMethodsStatus: (state) => {
+                        state.methodsStatus = "idle";
+                },
                 clearPaymentMethods: (state) => {
                         state.payment_methods = {};
                         state.createCustomerInfo = {};
@@ -173,8 +179,17 @@ export const PaymentSlice = createSlice({
                 },
         },
         extraReducers: (builder) => {
+                builder.addCase(getPaymentMethods.pending, (state) => {
+                        state.methodsStatus = "loading";
+                });
+
                 builder.addCase(getPaymentMethods.fulfilled, (state, action) => {
                         state.payment_methods = action.payload;
+                        state.methodsStatus = "succeeded";
+                });
+
+                builder.addCase(getPaymentMethods.rejected, (state) => {
+                        state.methodsStatus = "failed";
                 });
 
                 builder.addCase(createCustomer.pending, (state) => {
@@ -232,4 +247,4 @@ export const PaymentSlice = createSlice({
 
 export default PaymentSlice;
 
-export const { setSelectedCard, resetPaymentStatus, clearPaymentMethods, setCardRemoved } = PaymentSlice.actions;
+export const { setSelectedCard, resetPaymentStatus, resetMethodsStatus, clearPaymentMethods, setCardRemoved } = PaymentSlice.actions;

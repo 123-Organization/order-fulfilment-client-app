@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useAppSelector, useAppDispatch } from "../store";
-import { Button, Form, Radio, Space, Select, Input } from "antd";
+import { Button, Form, Radio, Space } from "antd";
 import style from "../pages/Pgaes.module.css";
 import type { RadioChangeEvent } from "antd";
 import { useLocation } from "react-router-dom";
@@ -10,6 +10,7 @@ import {
   getPaymentMethods,
   getPaymentToken,
   removeSelectedCard,
+  resetMethodsStatus,
 } from "../store/features/paymentSlice";
 import { setSelectedCard } from "../store/features/paymentSlice";
 import VaultedCardPayment from "./VaultedCardPayment";
@@ -17,6 +18,11 @@ import { updateCompanyInfo } from "../store/features/companySlice";
 import { useNotificationContext } from "../context/NotificationContext";
 import "./animationStyles.css";
 import { setCardRemoved } from "../store/features/paymentSlice";
+
+/** Maximum number of automatic retries before requiring manual action. */
+const MAX_AUTO_RETRIES = 3;
+/** Exponential backoff delays in ms: 1 s, 2 s, 4 s. */
+const RETRY_DELAYS = [1000, 2000, 4000];
 
 export default function PaymentMethods(remainingTotal: any = 0) {
   const [value, setValue] = useState(1);
@@ -35,11 +41,36 @@ export default function PaymentMethods(remainingTotal: any = 0) {
     (state) => state.Payment.payment_methods
   );
   const isCardRemoved = useAppSelector((state) => state.Payment.cardRemoved);
-  
+  const methodsStatus = useAppSelector((state) => state.Payment.methodsStatus);
+
+  /** Number of automatic retry attempts already fired. */
+  const autoRetryCount = useRef(0);
+  /** Whether we are currently retrying (drives spinner text). */
+  const [isRetrying, setIsRetrying] = useState(false);
+  /** Whether all auto-retries are exhausted and we show the manual retry card. */
+  const [showRetryCard, setShowRetryCard] = useState(false);
+
   const showPaymentMethod =
     location.pathname === "/checkout" && remainingTotal?.remainingTotal === 0;
  
   const dispatch = useAppDispatch();
+
+  /** Triggers a fresh fetch of payment methods, resetting status first. */
+  const fetchPaymentMethods = useCallback(() => {
+    const payment_profile_id = companyInfo?.data?.payment_profile_id;
+    if (!payment_profile_id) return;
+    dispatch(resetMethodsStatus());
+    setIsLoading(true);
+    dispatch(getPaymentMethods(payment_profile_id));
+  }, [companyInfo, dispatch]);
+
+  /** Called by the manual "Try Again" button. Resets retry counter. */
+  const handleManualRetry = () => {
+    autoRetryCount.current = 0;
+    setShowRetryCard(false);
+    setIsRetrying(false);
+    fetchPaymentMethods();
+  };
  
 
   const onChangePaymentMethod = (e: any) => {
@@ -55,7 +86,7 @@ export default function PaymentMethods(remainingTotal: any = 0) {
   useEffect(() => {
     dispatch(getCustomerInfo());
     if (companyInfo?.data?.payment_profile_id || paymentPopupEnable) {
-    dispatch(
+      dispatch(
         getPaymentToken({
           paymentProfileId: companyInfo.data.payment_profile_id,
         })
@@ -70,21 +101,48 @@ export default function PaymentMethods(remainingTotal: any = 0) {
       setValue(defaultPaymentMethod);
       dispatch(setSelectedCard(defaultPaymentMethod));
       setIsLoading(false);
-    }else{
+      setShowRetryCard(false);
+      autoRetryCount.current = 0;
+    } else {
       setTimeout(() => {
         setPaymentMethodmessag("Please add a payment method");
       }, 3000);
     }
   }, [paymentMethods]);
 
+  /** Initial fetch when payment_profile_id becomes available. */
   useEffect(() => {
-    
-    const payment_profile_id = companyInfo?.data?.payment_profile_id;
-    if (payment_profile_id) {
-      setIsLoading(true);
-      dispatch(getPaymentMethods(payment_profile_id));
+    if (companyInfo?.data?.payment_profile_id) {
+      autoRetryCount.current = 0;
+      setShowRetryCard(false);
+      fetchPaymentMethods();
     }
-  }, [companyInfo, dispatch]);
+  }, [companyInfo, fetchPaymentMethods]);
+
+  /**
+   * Auto-retry with exponential backoff when get-customer-details fails.
+   * After MAX_AUTO_RETRIES attempts, surfaces the manual retry card.
+   */
+  useEffect(() => {
+    if (methodsStatus !== "failed") return;
+
+    if (autoRetryCount.current < MAX_AUTO_RETRIES) {
+      const attempt = autoRetryCount.current;
+      autoRetryCount.current += 1;
+      setIsRetrying(true);
+
+      const timer = setTimeout(() => {
+        fetchPaymentMethods();
+      }, RETRY_DELAYS[attempt] ?? 4000);
+
+      return () => clearTimeout(timer);
+    }
+
+    // All auto-retries exhausted — surface the manual retry card.
+    setIsRetrying(false);
+    setIsLoading(false);
+    setShowRetryCard(true);
+  }, [methodsStatus, fetchPaymentMethods]);
 
   const onChange1 = (e: RadioChangeEvent) => {
     dispatch(setSelectedCard(e.target.value));
@@ -165,6 +223,29 @@ export default function PaymentMethods(remainingTotal: any = 0) {
       )}
     </div>
   );
+
+  /** Inline card shown when all auto-retries are exhausted. */
+  const retryErrorCard = (
+    <div className="w-full flex flex-col items-center gap-3 py-5 px-4 my-2 rounded-xl border border-amber-300 bg-amber-50 text-center">
+      <div className="text-2xl">⚠️</div>
+      <p className="text-sm font-semibold text-amber-800 m-0">
+        Couldn't load your payment information
+      </p>
+      <p className="text-xs text-amber-700 m-0">
+        We had trouble connecting to our payment service. This is usually
+        temporary — please try again.
+      </p>
+      <Button
+        type="primary"
+        size="large"
+        className="mt-1 button-animation-primary"
+        onClick={handleManualRetry}
+      >
+        Try Again
+      </Button>
+    </div>
+  );
+
   return (
     <>
       <div className="w-[3x00px] max-lg:w-12/12 max-md:w-full flex flex-col justify-start items-center md:ml-16">
@@ -173,10 +254,14 @@ export default function PaymentMethods(remainingTotal: any = 0) {
             My Payment Methods
           </p>
           <div className="w-full payment-methods-container">
-            {showPaymentMethod ? (
+            {showRetryCard ? (
+              retryErrorCard
+            ) : showPaymentMethod ? (
               <div></div>
-            ) : isLoading ? (
-              <div className="loading-pulse">{paymentMethodmessag}</div>
+            ) : isLoading || isRetrying ? (
+              <div className="loading-pulse">
+                {isRetrying ? "Retrying payment setup…" : paymentMethodmessag}
+              </div>
             ) : (
               <div className="compact-cards-container">
                 {paymentMethods?.data?.paymentMethods
