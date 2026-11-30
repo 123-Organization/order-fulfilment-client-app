@@ -146,6 +146,21 @@ const PlatformSettingsModal: React.FC<PlatformSettingsModalProps> = ({
         dispatch(resetStatus());
         dispatch(updateCompanyInfo({}));
 
+      } else if (platform === "Big Cartel") {
+        const res = await fetch(
+          `${BASE_API_URL}bigcartel/disconnect`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ account_key: companyInfo?.data?.account_key || accountKey }),
+          }
+        );
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err?.message || "Failed to disconnect Big Cartel");
+        }
+        dispatch(resetStatus());
+        dispatch(updateCompanyInfo({}));
       } else if (platform === "Shopify") {
         await dispatch(disconnectShopify({ account_key: accountKey }));
         dispatch(clearShopifyCredentials());

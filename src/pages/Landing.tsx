@@ -13,6 +13,7 @@ import wix from "../assets/images/store-wix.svg";
 import woocommerce from "../assets/images/store-woocommerce.svg";
 import tiktok from "../tiktok-svgrepo-com.svg";
 import ebay from "../assets/images/store-ebay.svg";
+import bigcartel from "../assets/images/store-bigcartel.svg";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ecommerceConnector } from "../store/features/ecommerceSlice";
 import configs from "../config/configs";
@@ -42,6 +43,7 @@ const TIKTOK_BASE_URL = configs.TIKTOK_API_BASE_URL;
 
 const TIKTOK_ENABLED = true;
 const EBAY_ENABLED = true;
+const BIGCARTEL_ENABLED = true;
 
 
 const images = [
@@ -57,6 +59,7 @@ const images = [
   { name: "BigCommerce", img: bigcommerce },
   { name: "TikTok Shop", img: tiktok },
   { name: "eBay", img: ebay },
+  { name: "Big Cartel", img: bigcartel },
 ];
 
 export enum StepType {
@@ -105,6 +108,10 @@ const Landing: React.FC = (): JSX.Element => {
   // ── eBay ───────────────────────────────────────────────────────────────────
   const [ebayConnectionStatus, setEbayConnectionStatus] = useState<'idle' | 'verifying' | 'connected' | 'disconnected'>('verifying');
   const [lastEbayConnectionData, setLastEbayConnectionData] = useState<string | null>(null);
+
+  // ── Big Cartel ─────────────────────────────────────────────────────────────
+  const [bigcartelConnectionStatus, setBigcartelConnectionStatus] = useState<'idle' | 'verifying' | 'connected' | 'disconnected'>('verifying');
+  const [lastBigcartelConnectionData, setLastBigcartelConnectionData] = useState<string | null>(null);
   const [showTiktokConnectModal, setShowTiktokConnectModal] = useState<boolean>(false);
   const [tiktokDisconnecting, setTiktokDisconnecting] = useState<boolean>(false);
 
@@ -683,6 +690,12 @@ const Landing: React.FC = (): JSX.Element => {
     if (TIKTOK_ENABLED) {
       availablePlatforms.push("TikTok Shop");
     }
+    if (EBAY_ENABLED) {
+      availablePlatforms.push("eBay");
+    }
+    if (BIGCARTEL_ENABLED) {
+      availablePlatforms.push("Big Cartel");
+    }
 
     if (imgname && !availablePlatforms.includes(imgname)) {
       notificationApi.warning({
@@ -942,6 +955,36 @@ const Landing: React.FC = (): JSX.Element => {
         });
       }
     }
+
+    // Big Cartel integration
+    if (imgname === "Big Cartel") {
+      if (!BIGCARTEL_ENABLED) {
+        notificationApi.warning({
+          message: "Coming Soon",
+          description: "This platform is under development",
+        });
+        return;
+      }
+
+      const accountKeyToUse = customerInfo?.data?.account_key || cookies.AccountGUID;
+      if (!accountKeyToUse) {
+        window.location.href = `https://account.finerworks.com/login?ReturnUrl=${encodeURIComponent(window.location.href)}`;
+        return;
+      }
+      if (bigcartelConnectionStatus === 'connected') {
+        navigate("/importfilter?type=BigCartel");
+      } else if (accountKeyToUse) {
+        const returnUrl = `${window.location.origin}/`;
+        const redirectUrl = `${BASE_URL}bigcartel/auth?account_key=${accountKeyToUse}&return_url=${encodeURIComponent(returnUrl)}`;
+        console.log("Redirecting to Big Cartel OAuth:", redirectUrl);
+        window.location.href = redirectUrl;
+      } else {
+        notificationApi.warning({
+          message: "Please complete your profile",
+          description: "Please complete your profile to connect to Big Cartel",
+        });
+      }
+    }
   };
   // ── Squarespace: status is derived from companyInfo.connections (see useEffect below) ──
 
@@ -1067,6 +1110,22 @@ const Landing: React.FC = (): JSX.Element => {
         });
       }
     }
+
+    if (type === 'bigcartel') {
+      if (connected === 'true') {
+        setBigcartelConnectionStatus('connected');
+        notificationApi.success({
+          message: 'Big Cartel Connected',
+          description: 'Your Big Cartel store has been successfully connected!',
+        });
+      } else if (error) {
+        setBigcartelConnectionStatus('disconnected');
+        notificationApi.error({
+          message: 'Big Cartel Connection Failed',
+          description: 'Failed to connect to your Big Cartel store. Please try again.',
+        });
+      }
+    }
   }, [location.search, notificationApi]);
 
   // Initialize verification status if idle
@@ -1096,6 +1155,7 @@ const Landing: React.FC = (): JSX.Element => {
       setBigcommerceConnectionStatus(prev => prev === 'verifying' ? 'disconnected' : prev);
       setTiktokConnectionStatus(prev => prev === 'verifying' ? 'disconnected' : prev);
       setEbayConnectionStatus(prev => prev === 'verifying' ? 'disconnected' : prev);
+      setBigcartelConnectionStatus(prev => prev === 'verifying' ? 'disconnected' : prev);
       // Only resolve WooCommerce if still stuck — don't override an already-connected status
       if (connectionVerificationStatusRef.current === 'verifying') {
         dispatch(setConnectionVerificationStatus('disconnected'));
@@ -1602,6 +1662,49 @@ const Landing: React.FC = (): JSX.Element => {
       }
       console.log('=== END EBAY CONNECTION CHECK ===');
 
+      // ── Handle Big Cartel connection ────────────────────────────────────────
+      const bigcartelConnection = companyInfo.connections.find((conn: any) =>
+        conn.name === 'BigCartel' || conn.name === 'Big Cartel' || conn.name === 'bigcartel'
+      );
+      console.log('=== BIG CARTEL CONNECTION CHECK ===');
+      console.log('Big Cartel connection found?:', !!bigcartelConnection);
+
+      if (bigcartelConnection) {
+        const bcIdentifier = `${bigcartelConnection.id || 'noid'}_${bigcartelConnection.data || 'nodata'}`;
+
+        if (bcIdentifier !== lastBigcartelConnectionData || bigcartelConnectionStatus === 'verifying') {
+          console.log('Big Cartel connection changed or first load, processing...');
+          setLastBigcartelConnectionData(bcIdentifier);
+
+          if (bigcartelConnection.id) {
+            let isConnected = true;
+            if (bigcartelConnection.data && bigcartelConnection.data.trim() !== '') {
+              try {
+                const parsed = JSON.parse(bigcartelConnection.data);
+                console.log('Big Cartel parsed data:', parsed);
+                if (parsed.isConnected === false || parsed.isConnected === 'false') {
+                  isConnected = false;
+                }
+              } catch (e) {
+                console.error('Error parsing Big Cartel data:', e);
+              }
+            }
+            console.log('Big Cartel isConnected:', isConnected);
+            setBigcartelConnectionStatus(isConnected ? 'connected' : 'disconnected');
+          } else {
+            console.log('Big Cartel entry found but no id — disconnected');
+            setBigcartelConnectionStatus('disconnected');
+          }
+        } else {
+          console.log('Big Cartel connection unchanged, skipping processing');
+        }
+      } else {
+        console.log('No Big Cartel connection in connections array — disconnected');
+        setLastBigcartelConnectionData(null);
+        setBigcartelConnectionStatus('disconnected');
+      }
+      console.log('=== END BIG CARTEL CONNECTION CHECK ===');
+
     } else if (companyInfo !== null && companyInfo !== undefined) {
       // companyInfo has loaded but contains no connections — genuinely disconnected
       console.log("No connections available");
@@ -1614,9 +1717,10 @@ const Landing: React.FC = (): JSX.Element => {
       setBigcommerceConnectionStatus('disconnected');
       setTiktokConnectionStatus('disconnected');
       setEbayConnectionStatus('disconnected');
+      setBigcartelConnectionStatus('disconnected');
     }
     // If companyInfo is null/undefined the fetch hasn't completed yet — keep 'verifying'
-  }, [companyInfo, lastConnectionData, lastShopifyConnectionData, lastSquarespaceConnectionData, lastWixConnectionData, lastEtsyConnectionData, lastSquareConnectionData, lastBigcommerceConnectionData, lastTiktokConnectionData, lastEbayConnectionData, dispatch]);
+  }, [companyInfo, lastConnectionData, lastShopifyConnectionData, lastSquarespaceConnectionData, lastWixConnectionData, lastEtsyConnectionData, lastSquareConnectionData, lastBigcommerceConnectionData, lastTiktokConnectionData, lastEbayConnectionData, lastBigcartelConnectionData, dispatch]);
 
   // ── Per-platform connection status helpers ──────────────────────────────────
   const getStatus = (name: string) => {
@@ -1629,10 +1733,11 @@ const Landing: React.FC = (): JSX.Element => {
     if (name === "BigCommerce") return bigcommerceConnectionStatus;
     if (name === "TikTok Shop") return tiktokConnectionStatus;
     if (name === "eBay") return ebayConnectionStatus;
+    if (name === "Big Cartel") return bigcartelConnectionStatus;
     return "idle";
   };
 
-  const ENABLED = ["WooCommerce", "Excel", "Squarespace", "Wix", "Etsy", "Square", "Shopify", "BigCommerce", "TikTok Shop", "eBay"];
+  const ENABLED = ["WooCommerce", "Excel", "Squarespace", "Wix", "Etsy", "Square", "Shopify", "BigCommerce", "TikTok Shop", "eBay", "Big Cartel"];
 
   // ── Order-sync toggle API call ───────────────────────────────────────────
   const ORDER_SYNC_PLATFORMS: Record<string, boolean> = { Wix: true, Squarespace: true, Shopify: true };
@@ -1728,6 +1833,7 @@ const Landing: React.FC = (): JSX.Element => {
     if (platformName === "BigCommerce") setBigcommerceConnectionStatus("disconnected");
     if (platformName === "TikTok Shop") setTiktokConnectionStatus("disconnected");
     if (platformName === "eBay") setEbayConnectionStatus("disconnected");
+    if (platformName === "Big Cartel") setBigcartelConnectionStatus("disconnected");
   };
 
   // ── TikTok Shop: disconnect API call ────────────────────────────────────────
@@ -1821,7 +1927,7 @@ const Landing: React.FC = (): JSX.Element => {
           const status = getStatus(image.name);
           const enabled = ENABLED.includes(image.name);
           // "Coming Soon" applies to Shopify and Square while their integrations are being finalized
-          const isComingSoon = (image.name === "Square" && !SQUARE_ENABLED) || (image.name === "Shopify" && !SHOPIFY_ENABLED) || (image.name === "BigCommerce" && !BIGCOMMERCE_ENABLED) || (image.name === "TikTok Shop" && !TIKTOK_ENABLED) || (image.name === "eBay" && !EBAY_ENABLED);
+          const isComingSoon = (image.name === "Square" && !SQUARE_ENABLED) || (image.name === "Shopify" && !SHOPIFY_ENABLED) || (image.name === "BigCommerce" && !BIGCOMMERCE_ENABLED) || (image.name === "TikTok Shop" && !TIKTOK_ENABLED) || (image.name === "eBay" && !EBAY_ENABLED) || (image.name === "Big Cartel" && !BIGCARTEL_ENABLED);
           const isConnected = status === "connected";
           const hasOrderSync = ORDER_SYNC_PLATFORMS[image.name] === true;
           const orderSyncOn = image.name === "Wix" ? wixOrderSync : image.name === "Shopify" ? shopifyOrderSync : squarespaceOrderSync;
