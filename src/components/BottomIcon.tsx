@@ -532,6 +532,7 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
                       return {
                         order_po: `SHOPIFY_${shopifyOrder.name.replace('#', '')}`, // e.g., "SHOPIFY_1005"
                         order_key: shopifyOrder.id, // Shopify's unique order ID
+                        source: 'shopify',
                         recipient: {
                           first_name: shippingAddr.firstName || "",
                           last_name: shippingAddr.lastName || "",
@@ -1580,7 +1581,6 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
                   payment_token: customerInfo?.data?.account_key,
                   orders: transformedOrders,
                 };
-
                 const saveResult = await dispatch(saveShopifyOrder(sendData));
                 console.log('[Etsy] saveShopifyOrder result:', saveResult);
 
