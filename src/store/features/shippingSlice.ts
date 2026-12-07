@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import { REHYDRATE } from "redux-persist";
 import config from "../../config/configs";
+import { captureApiError, captureHttpResponseError } from "../../helpers/posthogHelper";
 
 const BASE_URL = config.SERVER_BASE_URL;
 
@@ -86,19 +87,24 @@ export const fetchShippingOption = createAsyncThunk(
 
     console.log("postData...", userAccount);
 
-    const response = await fetch(`https://fa-ls.finerworks.com/api/shipping-options`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(userAccount),
-    });
+    try {
+      const response = await fetch(`https://fa-ls.finerworks.com/api/shipping-options`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(userAccount),
+      });
 
-    if (!response.ok) {
-      // Parse 400 ModelState errors so we can highlight fields per order
-      try {
-        const errData = await response.json();
-        const modelState: Record<string, string[]> = errData?.error?.ModelState || {};
+      if (!response.ok) {
+        // Parse 400 ModelState errors so we can highlight fields per order
+        try {
+          const errData = await response.json();
+          captureHttpResponseError("shipping-options", "POST", response.status, errData, {
+            account_key: postData.account_key,
+            is_validation_error: Boolean(errData?.error?.ModelState),
+          });
+          const modelState: Record<string, string[]> = errData?.error?.ModelState || {};
 
         // recipientErrors: order_po → { fieldName → messages[] }
         const recipientErrors: Record<string, Record<string, string[]>> = {};
@@ -134,14 +140,22 @@ export const fetchShippingOption = createAsyncThunk(
         console.log("[shipping] recipientErrors:", recipientErrors);
         console.log("[shipping] itemErrors:", itemErrors);
         return thunkAPI.fulfillWithValue({ data: [], recipientErrors, itemErrors });
-      } catch {
-        return thunkAPI.rejectWithValue("Failed to fetch shipping options");
+        } catch {
+          return thunkAPI.rejectWithValue("Failed to fetch shipping options");
+        }
       }
+      const data = await response.json();
+      console.log("API Response Data:", data);
+      return { data: data.data || [], recipientErrors: {}, itemErrors: {} };
+    } catch (err: any) {
+      captureApiError({
+        endpoint: "shipping-options",
+        method: "POST",
+        accountKey: postData.account_key,
+        errorMessage: err?.message || "Network error fetching shipping options",
+      });
+      return thunkAPI.rejectWithValue("Failed to fetch shipping options");
     }
-
-    const data = await response.json();
-    console.log("API Response Data:", data);
-    return { data: data.data || [], recipientErrors: {}, itemErrors: {} };
   }
 );
 
@@ -170,52 +184,68 @@ export const fetchShippingOptionSingle = createAsyncThunk(
 
     console.log(`[shipping/single] Fetching order ${orderPo}`, userAccount);
 
-    const response = await fetch(`${BASE_URL}shipping-options`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(userAccount),
-    });
+    try {
+      const response = await fetch(`${BASE_URL}shipping-options`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(userAccount),
+      });
 
-    if (!response.ok) {
-      try {
-        const errData = await response.json();
-        const modelState: Record<string, string[]> = errData?.error?.ModelState || {};
+      if (!response.ok) {
+        try {
+          const errData = await response.json();
+          captureHttpResponseError("shipping-options", "POST", response.status, errData, {
+            account_key,
+            order_po: orderPo,
+            is_validation_error: Boolean(errData?.error?.ModelState),
+          });
+          const modelState: Record<string, string[]> = errData?.error?.ModelState || {};
 
-        // Since there is exactly one order at index [0], mapping is trivial
-        const recipientErrors: Record<string, Record<string, string[]>> = {};
-        const itemErrors: Record<string, string[]> = {};
+          // Since there is exactly one order at index [0], mapping is trivial
+          const recipientErrors: Record<string, Record<string, string[]>> = {};
+          const itemErrors: Record<string, string[]> = {};
 
-        Object.entries(modelState).forEach(([key, msgs]) => {
-          // Recipient field errors — e.g. request.orders[0].recipient.state_code
-          const recipientMatch = key.match(/request\.orders\[0\]\.recipient\.([\w_]+)/);
-          if (recipientMatch) {
-            const field = recipientMatch[1];
-            if (!recipientErrors[orderPo]) recipientErrors[orderPo] = {};
-            recipientErrors[orderPo][field] = msgs as string[];
-            return;
-          }
+          Object.entries(modelState).forEach(([key, msgs]) => {
+            // Recipient field errors — e.g. request.orders[0].recipient.state_code
+            const recipientMatch = key.match(/request\.orders\[0\]\.recipient\.([\w_]+)/);
+            if (recipientMatch) {
+              const field = recipientMatch[1];
+              if (!recipientErrors[orderPo]) recipientErrors[orderPo] = {};
+              recipientErrors[orderPo][field] = msgs as string[];
+              return;
+            }
 
-          // Order-items level errors — e.g. request.orders[0].order_items[M].product_qty
-          const itemMatch = key.match(/request\.orders\[0\]\.order_items\[\d+\]\.([\w_]+)/);
-          if (itemMatch) {
-            if (!itemErrors[orderPo]) itemErrors[orderPo] = [];
-            (msgs as string[]).forEach(m => {
-              if (!itemErrors[orderPo].includes(m)) itemErrors[orderPo].push(m);
-            });
-          }
-        });
+            // Order-items level errors — e.g. request.orders[0].order_items[M].product_qty
+            const itemMatch = key.match(/request\.orders\[0\]\.order_items\[\d+\]\.([\w_]+)/);
+            if (itemMatch) {
+              if (!itemErrors[orderPo]) itemErrors[orderPo] = [];
+              (msgs as string[]).forEach(m => {
+                if (!itemErrors[orderPo].includes(m)) itemErrors[orderPo].push(m);
+              });
+            }
+          });
 
-        console.log(`[shipping/single] errors for ${orderPo}:`, { recipientErrors, itemErrors });
-        // fulfillWithValue so the MERGE reducer still runs (and accumulates errors)
-        return thunkAPI.fulfillWithValue({ data: [], recipientErrors, itemErrors });
-      } catch {
-        return thunkAPI.rejectWithValue(`Failed to fetch shipping options for order ${orderPo}`);
+          console.log(`[shipping/single] errors for ${orderPo}:`, { recipientErrors, itemErrors });
+          // fulfillWithValue so the MERGE reducer still runs (and accumulates errors)
+          return thunkAPI.fulfillWithValue({ data: [], recipientErrors, itemErrors });
+        } catch {
+          return thunkAPI.rejectWithValue(`Failed to fetch shipping options for order ${orderPo}`);
+        }
       }
-    }
 
-    const data = await response.json();
-    console.log(`[shipping/single] success for ${orderPo}:`, data);
-    return { data: data.data || [], recipientErrors: {}, itemErrors: {} };
+      const data = await response.json();
+      console.log(`[shipping/single] success for ${orderPo}:`, data);
+      return { data: data.data || [], recipientErrors: {}, itemErrors: {} };
+    } catch (err: any) {
+      captureApiError({
+        endpoint: "shipping-options",
+        method: "POST",
+        accountKey: account_key,
+        errorMessage: err?.message || "Network error fetching shipping options",
+        extra: { order_po: orderPo },
+      });
+      return thunkAPI.rejectWithValue(`Failed to fetch shipping options for order ${orderPo}`);
+    }
   }
 );
 

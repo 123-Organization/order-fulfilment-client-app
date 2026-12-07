@@ -50,6 +50,7 @@ import { useSearch } from "../context/SearchContext";
 import { useCookies } from "react-cookie";
 import convertUsStateAbbrAndName from "../services/state";
 import config from "../config/configs";
+import { captureApiError, captureHttpResponseError } from "../helpers/posthogHelper";
 
 const { Option } = Select;
 type SizeType = Parameters<typeof Form>[0]["size"];
@@ -297,6 +298,11 @@ const ImportList: React.FC = () => {
       });
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
+        captureHttpResponseError("shipping-options", "POST", response.status, errData, {
+          account_key,
+          order_po: orderPo,
+          is_validation_error: Boolean(errData?.error?.ModelState),
+        });
         const modelState: Record<string, string[]> = errData?.error?.ModelState || {};
         const recipientErrors: Record<string, Record<string, string[]>> = {};
         const itemErrors: Record<string, string[]> = {};
@@ -318,8 +324,15 @@ const ImportList: React.FC = () => {
       }
       const json = await response.json();
       return { data: json.data || [], recipientErrors: {}, itemErrors: {} };
-    } catch (err) {
+    } catch (err: any) {
       console.error(`[shipping/single] network error for ${orderPo}:`, err);
+      captureApiError({
+        endpoint: "shipping-options",
+        method: "POST",
+        accountKey: account_key,
+        errorMessage: err?.message || "Network error fetching shipping options",
+        extra: { order_po: orderPo },
+      });
       return { data: [], recipientErrors: {}, itemErrors: {} };
     }
   };

@@ -27,5 +27,8 @@ export default {
   // Add common config values here
   MAX_CHARACTER_FILENAME: 30,
   MAX_ATTACHMENT_SIZE: 5000000,
+  CUSTOMER_ID_ENCRYPTION_KEY:
+    process.env.REACT_APP_CUSTOMER_ID_ENCRYPTION_KEY ||
+    "e547322d0e421c8f3e2dcb36221a86c5dc9196d9766263868a0a72fc1a676e48",
   ...config
 };

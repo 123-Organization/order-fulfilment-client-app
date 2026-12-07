@@ -1,5 +1,7 @@
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 import config from "../../config/configs";
+import { decryptCustomerDetailsPayload, encryptCustomerId } from "../../helpers/cryptoHelper";
+import { captureApiError, captureHttpResponseError } from "../../helpers/posthogHelper";
 const BASE_URL = config.SERVER_BASE_URL;
 
 interface PaymentState {
@@ -49,43 +51,48 @@ export const createCustomer = createAsyncThunk(
 export const getPaymentMethods = createAsyncThunk(
         //Get all the cards linked with customer
 
-        //curl --location 'https://v59dq0jx2e.execute-api.us-east-1.amazonaws.com/Prod/api/get-customer-details?customerId=49515013953'
+        //curl --location --request GET 'https://dwe8rzhebf.execute-api.us-east-1.amazonaws.com/Prod/api/v2/get-customer-details-v2?customerId=<encrypted>'
 
         "payment/methods",
-        async (customerId: number, thunkAPI) => {
-                // Get the current state using thunkAPI.getState()
-
+        async (customerId: number | string, thunkAPI) => {
                 // Access company_info from the current state, not from initialState
                 const state = await thunkAPI.getState() as any;
+                const companyInfo = state.company.company_info;
 
-                // Access company_info from the current state, not from initialState
-                const companyInfo = state.company.company_info
-
-                // If companyInfo is not available, handle it (e.g., return a default value or throw an error)
                 if (!companyInfo) {
                         return thunkAPI.rejectWithValue("Company info is missing.");
                 }
 
-                // Use the account_key from company info
-                const accountKey = companyInfo?.account_id || "default-key";
-                
-                
-                // Fetch customer info using the account key
-                const response = await fetch(BASE_URL + `get-customer-details?customerId=${customerId}`, {
-                        method: "GET",
-                        headers: {
-                                "Content-Type": "application/json",
-                        },
-                });
+                // Encrypt customerId using AES-256-GCM before sending to v2 endpoint
+                const encryptedCustomerId = await encryptCustomerId(customerId);
 
-                // Handle response
-                if (!response.ok) {
+                try {
+                        const response = await fetch(
+                                BASE_URL + `v2/get-customer-details?customerId=${encodeURIComponent(encryptedCustomerId)}`,
+                                {
+                                        method: "GET",
+                                        headers: {
+                                                "Content-Type": "application/json",
+                                        },
+                                }
+                        );
+
+                        if (!response.ok) {
+                                const errData = await response.json().catch(() => null);
+                                captureHttpResponseError("v2/get-customer-details", "GET", response.status, errData);
+                                return thunkAPI.rejectWithValue("Failed to fetch customer info.");
+                        }
+
+                        const data = await response.json();
+                        return await decryptCustomerDetailsPayload(data);
+                } catch (err: any) {
+                        captureApiError({
+                                endpoint: "v2/get-customer-details",
+                                method: "GET",
+                                errorMessage: err?.message || "Network error fetching customer details",
+                        });
                         return thunkAPI.rejectWithValue("Failed to fetch customer info.");
                 }
-
-                const data = await response.json();
-                
-                return data;
         }
 );
 
@@ -97,15 +104,28 @@ export const getPaymentToken = createAsyncThunk(
         "payment/token",
         async (postData: any, thunkAPI) => {
                 const paymentProfileId = postData.paymentProfileId;
-                const response = await fetch(BASE_URL + `get-user-payment-tokens?payment_profile_id=${paymentProfileId}`, {
-                        method: "GET",
-                        headers: {
-                                "Content-Type": "application/json",
-                        },
-
-                });
-                const data = await response.json();
-                return data;
+                try {
+                        const response = await fetch(BASE_URL + `get-user-payment-tokens?payment_profile_id=${paymentProfileId}`, {
+                                method: "GET",
+                                headers: {
+                                        "Content-Type": "application/json",
+                                },
+                        });
+                        if (!response.ok) {
+                                const errData = await response.json().catch(() => null);
+                                captureHttpResponseError("get-user-payment-tokens", "GET", response.status, errData);
+                                return thunkAPI.rejectWithValue("Failed to fetch payment tokens.");
+                        }
+                        const data = await response.json();
+                        return data;
+                } catch (err: any) {
+                        captureApiError({
+                                endpoint: "get-user-payment-tokens",
+                                method: "GET",
+                                errorMessage: err?.message || "Network error fetching payment tokens",
+                        });
+                        return thunkAPI.rejectWithValue("Failed to fetch payment tokens.");
+                }
         },
 );
 
@@ -118,18 +138,38 @@ export const processVaultedPayment = createAsyncThunk(
                         amount: postData.amount.toFixed(2),
                         customerId: postData.customerId,
                 }
-                const response = await fetch(BASE_URL + "process-vaulted-payment", {
-                        method: "POST",
-                        headers: {
-                                "Content-Type": "application/json",
-                        },
-                        body: JSON.stringify(Data)
-                });
-                const data = await response.json();
-                if (data.success) {
-                        return data;
-                } else {
-                        return thunkAPI.rejectWithValue(data.message);
+                try {
+                        const response = await fetch(BASE_URL + "process-vaulted-payment", {
+                                method: "POST",
+                                headers: {
+                                        "Content-Type": "application/json",
+                                },
+                                body: JSON.stringify(Data)
+                        });
+                        if (!response.ok) {
+                                const errData = await response.json().catch(() => null);
+                                captureHttpResponseError("process-vaulted-payment", "POST", response.status, errData);
+                                return thunkAPI.rejectWithValue(errData?.message || "Vaulted payment failed");
+                        }
+                        const data = await response.json();
+                        if (data.success) {
+                                return data;
+                        } else {
+                                captureApiError({
+                                        endpoint: "process-vaulted-payment",
+                                        method: "POST",
+                                        statusCode: response.status,
+                                        errorMessage: data?.message || "Vaulted payment unsuccessful",
+                                });
+                                return thunkAPI.rejectWithValue(data.message);
+                        }
+                } catch (err: any) {
+                        captureApiError({
+                                endpoint: "process-vaulted-payment",
+                                method: "POST",
+                                errorMessage: err?.message || "Network error processing vaulted payment",
+                        });
+                        return thunkAPI.rejectWithValue("Vaulted payment failed");
                 }
         },
 );

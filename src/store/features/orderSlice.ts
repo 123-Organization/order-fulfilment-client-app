@@ -1,6 +1,7 @@
 import { createAsyncThunk, createSlice, PayloadAction } from "@reduxjs/toolkit";
 
 import config from "../../config/configs";
+import { captureApiError, captureHttpResponseError } from "../../helpers/posthogHelper";
 import ShippingPreference from "../../pages/ShippingPreference";
 import { remove, find } from "lodash";
 
@@ -118,17 +119,31 @@ const initialState: OrderState = {
 export const fetchOrder = createAsyncThunk(
   "order/fetch",
   async (accountId: number, thunkAPI) => {
-    const response = await fetch(BASE_URL + "view-all-orders", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ account_key: accountId, page: 1, limit: 200 })
-    });
-    const data = response.json();
-
-    console.log('data...', data)
-    return data;
+    try {
+      const response = await fetch(BASE_URL + "view-all-orders", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ account_key: accountId, page: 1, limit: 200 })
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => null);
+        captureHttpResponseError("view-all-orders", "POST", response.status, errData, { account_key: accountId });
+        return thunkAPI.rejectWithValue(errData || "Failed to fetch orders");
+      }
+      const data = await response.json();
+      console.log('data...', data)
+      return data;
+    } catch (err: any) {
+      captureApiError({
+        endpoint: "view-all-orders",
+        method: "POST",
+        accountKey: accountId,
+        errorMessage: err?.message || "Network error fetching orders",
+      });
+      return thunkAPI.rejectWithValue("Failed to fetch orders");
+    }
   },
 );
 
@@ -136,16 +151,34 @@ export const fetchSingleOrderDetails = createAsyncThunk(
   "order/fetch/single",
   async (postData: any, thunkAPI) => {
     console.log('postData...', postData)
-
-    const response = await fetch(BASE_URL + "view-order-details", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(postData)
-    });
-    const data = response.json();
-    return data;
+    try {
+      const response = await fetch(BASE_URL + "view-order-details", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(postData)
+      });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => null);
+        captureHttpResponseError("view-order-details", "POST", response.status, errData, {
+          account_key: postData?.account_key,
+          orderFullFillmentId: postData?.orderFullFillmentId,
+        });
+        return thunkAPI.rejectWithValue(errData || "Failed to fetch order details");
+      }
+      const data = await response.json();
+      return data;
+    } catch (err: any) {
+      captureApiError({
+        endpoint: "view-order-details",
+        method: "POST",
+        accountKey: postData?.account_key,
+        errorMessage: err?.message || "Network error fetching order details",
+        extra: { orderFullFillmentId: postData?.orderFullFillmentId },
+      });
+      return thunkAPI.rejectWithValue("Failed to fetch order details");
+    }
   },
 );
 
@@ -1016,19 +1049,34 @@ export const updateOrderWithImage = createAsyncThunk(
 );
 
 export const submitOrders = createAsyncThunk("order/submit", async (postData: any, thunkAPI) => {
-  const response = await fetch(`https://fa-ls.finerworks.com/api/` + "submit-orders-v2", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(postData),
-  })
-  if (!response.ok) {
-    const errorData = await response.json()
-    return thunkAPI.rejectWithValue(errorData)
+  try {
+    const response = await fetch(`https://fa-ls.finerworks.com/api/` + "submit-orders-v2", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(postData),
+    });
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => null);
+      captureHttpResponseError("submit-orders-v2", "POST", response.status, errorData, {
+        account_key: postData?.account_key,
+        order_count: Array.isArray(postData?.orders) ? postData.orders.length : 0,
+      });
+      return thunkAPI.rejectWithValue(errorData);
+    }
+    const data = await response.json();
+    return data;
+  } catch (err: any) {
+    captureApiError({
+      endpoint: "submit-orders-v2",
+      method: "POST",
+      accountKey: postData?.account_key,
+      errorMessage: err?.message || "Network error submitting orders",
+      extra: { order_count: Array.isArray(postData?.orders) ? postData.orders.length : 0 },
+    });
+    return thunkAPI.rejectWithValue({ message: "Network error submitting orders" });
   }
-  const data = await response.json()
-  return data
 })
 
 export const submitShopifyOrders = createAsyncThunk("order/submit/shopify", async (postData: any, thunkAPI) => {

@@ -8,6 +8,7 @@ import { Provider } from "react-redux";
 import { store, persistor } from "./store"; // Import persistor
 import { PersistGate } from "redux-persist/integration/react"; // Import PersistGate
 import posthog from 'posthog-js';
+import { sendTestApiError } from './helpers/posthogHelper';
 
 // Initialize PostHog for click tracking, session recording, and heatmaps
 posthog.init('phc_uA934YCooKjshsxyYmFsneBxeUJWVixD8SxcnTTk7h5r', {
@@ -31,6 +32,9 @@ posthog.init('phc_uA934YCooKjshsxyYmFsneBxeUJWVixD8SxcnTTk7h5r', {
     },
   },
 });
+
+// Expose console test helper so `api_error` can be registered on-demand in PostHog
+(window as any).testPostHogApiError = sendTestApiError;
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement
