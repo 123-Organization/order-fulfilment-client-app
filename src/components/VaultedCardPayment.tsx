@@ -287,6 +287,30 @@ export default function VaultedCardPayment({
           return { ...order, webhook_url: webhookUrl };
         }
 
+        // ── eBay fulfillment ──
+        const isEbay =
+          order.source === "ebay" ||
+          order.source?.toLowerCase() === "ebay" ||
+          order.order_po?.toUpperCase().startsWith("EBAY_");
+
+        const looksLikeUuid =
+          typeof order.order_key === "string" &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(order.order_key.trim());
+
+        const ebayOrderId =
+          order.custom_data_1 ||
+          (order.order_key && !looksLikeUuid ? order.order_key : "") ||
+          (order.order_po ? String(order.order_po).replace(/^EBAY_?/i, "").replace(/^ebay#/i, "") : "") ||
+          order.order_key;
+
+        if (isEbay && accountKey && ebayOrderId) {
+          // The webhook URL will be called by FinerWorks after printing with
+          // tracking info appended as query params: trackingNumber & carrier
+          const webhookUrl = `${BASE_URL}ebay/fulfill-order?account_key=${encodeURIComponent(accountKey)}&order_id=${encodeURIComponent(ebayOrderId)}`;
+          console.log("Injecting eBay webhook_url for order:", order.order_po, "order_id:", ebayOrderId);
+          return { ...order, webhook_url: webhookUrl };
+        }
+
         return order;
       });
 

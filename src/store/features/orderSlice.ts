@@ -39,6 +39,8 @@ interface OrderState {
   squareImportStatus: "idle" | "loading" | "succeeded" | "failed";
   tiktokOrdersResponse: any;
   tiktokImportStatus: "idle" | "loading" | "succeeded" | "failed";
+  bigcartelOrdersResponse: any;
+  bigcartelImportStatus: "idle" | "loading" | "succeeded" | "failed";
   Wporder: any;
   appLunched: boolean;
   iframeOpened: boolean;
@@ -93,6 +95,8 @@ const initialState: OrderState = {
   squareImportStatus: "idle",
   tiktokOrdersResponse: null,
   tiktokImportStatus: "idle",
+  bigcartelOrdersResponse: null,
+  bigcartelImportStatus: "idle",
   validSKU: [],
   validatedOrders: {},
   error: null,
@@ -842,6 +846,50 @@ export const fetchTikTokOrders = createAsyncThunk(
 );
 
 
+// ── Big Cartel orders ─────────────────────────────────────────────────────────
+export const fetchBigCartelOrders = createAsyncThunk(
+  "order/fetch/bigcartel",
+  async (
+    postData: {
+      account_key: string;
+      startDate?: string;
+      endDate?: string;
+      page_limit?: number;
+    },
+    thunkAPI
+  ) => {
+    console.log('Fetching Big Cartel orders with:', postData);
+    try {
+      const response = await fetch(
+        BASE_URL + `bigcartel/orders`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            account_key: postData.account_key,
+            startDate: postData.startDate,
+            endDate: postData.endDate,
+            page_limit: postData.page_limit ?? 50,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        console.error('API error in fetchBigCartelOrders:', data);
+        return thunkAPI.rejectWithValue(data);
+      }
+
+      return data;
+    } catch (error) {
+      console.error('API call failed in fetchBigCartelOrders:', error);
+      return thunkAPI.rejectWithValue('Failed to fetch Big Cartel orders');
+    }
+  }
+);
+
+
 // ── TikTok Shop fulfillment ───────────────────────────────────────────────────
 export const fulfillTikTokOrder = createAsyncThunk(
   "order/fulfill/tiktok",
@@ -873,6 +921,42 @@ export const fulfillTikTokOrder = createAsyncThunk(
     } catch (error) {
       console.error('[TikTok] Fulfill API call failed:', error);
       return thunkAPI.rejectWithValue('Failed to fulfill TikTok Shop order');
+    }
+  }
+);
+
+
+// ── eBay fulfillment ──────────────────────────────────────────────────────────
+export const fulfillEbayOrder = createAsyncThunk(
+  "order/fulfill/ebay",
+  async (
+    postData: {
+      account_key: string;
+      order_id: string;
+      trackingNumber: string;
+      carrier: string;
+    },
+    thunkAPI
+  ) => {
+    console.log('[eBay] Fulfilling order:', postData.order_id);
+    try {
+      const response = await fetch(
+        BASE_URL + `ebay/fulfill-order`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(postData),
+        }
+      );
+      const data = await response.json();
+      if (!response.ok) {
+        console.error('[eBay] Fulfill API error:', data);
+        return thunkAPI.rejectWithValue(data);
+      }
+      return data;
+    } catch (error) {
+      console.error('[eBay] Fulfill API call failed:', error);
+      return thunkAPI.rejectWithValue('Failed to fulfill eBay order');
     }
   }
 );
@@ -1332,6 +1416,12 @@ export const OrderSlice = createSlice({
     resetTikTokImportStatus: (state) => {
       state.tiktokImportStatus = 'idle';
     },
+    resetBigCartelOrdersResponse: (state) => {
+      state.bigcartelOrdersResponse = null;
+    },
+    resetBigCartelImportStatus: (state) => {
+      state.bigcartelImportStatus = 'idle';
+    },
     resetSaveOrderInfo: (state) => {
       state.saveOrderInfo = {}
     },
@@ -1699,6 +1789,18 @@ export const OrderSlice = createSlice({
       state.tiktokImportStatus = 'failed';
       state.error = (action.payload as any)?.message || (action.payload as string);
     });
+    // ── Big Cartel orders ────────────────────────────────────────────────────
+    builder.addCase(fetchBigCartelOrders.pending, (state) => {
+      state.bigcartelImportStatus = 'loading';
+    });
+    builder.addCase(fetchBigCartelOrders.fulfilled, (state, action) => {
+      state.bigcartelOrdersResponse = action.payload;
+      state.bigcartelImportStatus = 'succeeded';
+    });
+    builder.addCase(fetchBigCartelOrders.rejected, (state, action) => {
+      state.bigcartelImportStatus = 'failed';
+      state.error = (action.payload as any)?.message || (action.payload as string);
+    });
 
     builder.addCase(sendOrderInformation.fulfilled, (state, action) => {
       state.sendOrderInfoStatus = 'succeeded';
@@ -1746,4 +1848,4 @@ export const OrderSlice = createSlice({
 });
 
 export default OrderSlice.reducer;
-export const { addOrder, updateImport, updateCheckedOrders, updateOrderStatus, setUpdatedValues, resetOrderStatus, setShippingLoading, setCurrentOrderFullFillmentId, resetProductDataStatus, resetRecipientStatus, updateWporder, resetDeleteOrderStatus, updateSubmitedOrders, resetSubmitedOrders, resetImport, removeSubmittedOrders, updateIframe, updateApp, updateOpenSheet, updateExcludedOrders, resetExcludedOrders, updateValidSKU, resetValidSKU, updateReplacingCode, resetReplacingCode, resetReplaceCodeResult, resetReplaceCodeStatus, resetSubmitStatus, resetSendOrderInfoStatus, resetSubmitOrdersResponse, resetShopifyOrdersResponse, resetSaveOrderInfo, resetUpdateImageStatus, resetSquarespaceOrdersResponse, resetSquarespaceImportStatus, resetWixOrdersResponse, resetWixImportStatus, resetShippoOrdersResponse, resetShippoImportStatus, resetSquareOrdersResponse, resetSquareImportStatus, resetTikTokOrdersResponse, resetTikTokImportStatus, patchOrderItemQuantity, patchSingleOrderInList, resetRefreshOrderStatus } = OrderSlice.actions;
+export const { addOrder, updateImport, updateCheckedOrders, updateOrderStatus, setUpdatedValues, resetOrderStatus, setShippingLoading, setCurrentOrderFullFillmentId, resetProductDataStatus, resetRecipientStatus, updateWporder, resetDeleteOrderStatus, updateSubmitedOrders, resetSubmitedOrders, resetImport, removeSubmittedOrders, updateIframe, updateApp, updateOpenSheet, updateExcludedOrders, resetExcludedOrders, updateValidSKU, resetValidSKU, updateReplacingCode, resetReplacingCode, resetReplaceCodeResult, resetReplaceCodeStatus, resetSubmitStatus, resetSendOrderInfoStatus, resetSubmitOrdersResponse, resetShopifyOrdersResponse, resetSaveOrderInfo, resetUpdateImageStatus, resetSquarespaceOrdersResponse, resetSquarespaceImportStatus, resetWixOrdersResponse, resetWixImportStatus, resetShippoOrdersResponse, resetShippoImportStatus, resetSquareOrdersResponse, resetSquareImportStatus, resetTikTokOrdersResponse, resetTikTokImportStatus, resetBigCartelOrdersResponse, resetBigCartelImportStatus, patchOrderItemQuantity, patchSingleOrderInList, resetRefreshOrderStatus } = OrderSlice.actions;

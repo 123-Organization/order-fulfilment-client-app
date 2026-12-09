@@ -42,6 +42,13 @@ const SQUARE_STATUSES = [
   { value: 'DRAFT',     label: 'Draft'     },
 ];
 
+// Big Cartel order status options
+const BIGCARTEL_STATUSES = [
+  { value: 'all',       label: 'All Orders' },
+  { value: 'unshipped', label: 'Unshipped' },
+  { value: 'shipped',   label: 'Shipped' },
+];
+
 // TikTok Shop order status options
 const TIKTOK_STATUSES = [
   { value: 'AWAITING_SHIPMENT',   label: 'Awaiting Shipment' },
@@ -372,7 +379,7 @@ const ImportFilter: React.FC = () => {
             }}
             onSearch={onSearch}
             filterOption={filterOption}
-            options={typeValue === 'Squarespace' ? SQUARESPACE_STATUSES : typeValue === 'Wix' ? WIX_STATUSES : typeValue === 'Etsy' ? SHIPPO_STATUSES : typeValue === 'Square' ? SQUARE_STATUSES : typeValue === 'TikTokShop' || typeValue === 'TikTok Shop' ? TIKTOK_STATUSES : countryList}
+            options={typeValue === 'Squarespace' ? SQUARESPACE_STATUSES : typeValue === 'Wix' ? WIX_STATUSES : typeValue === 'Etsy' ? SHIPPO_STATUSES : typeValue === 'Square' ? SQUARE_STATUSES : typeValue === 'TikTokShop' || typeValue === 'TikTok Shop' ? TIKTOK_STATUSES : typeValue === 'BigCartel' || typeValue === 'Big Cartel' ? BIGCARTEL_STATUSES : countryList}
             // value={
             //   convertUsStateAbbrAndName(countryCode.toUpperCase())
             // }

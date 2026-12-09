@@ -26,7 +26,7 @@ import { resetRecipientStatus } from "../store/features/orderSlice";
 import { clearOrderErrors, clearAllShippingCache } from "../store/features/shippingSlice";
 import { clearProductDetails } from "../store/features/productSlice";
 import style from "./Components.module.css";
-import { fetchWporder, fetchShopifyOrders, fetchShopifyOrderByName, fetchSquarespaceOrders, fetchSquarespaceOrderByNumber, resetSquarespaceImportStatus, updateWporder, fetchWixOrders, fetchWixOrderByNumber, resetWixImportStatus, fetchShippoOrders, fetchShippoOrderById, resetShippoImportStatus, fetchSquareOrders, resetSquareImportStatus, fetchTikTokOrders, resetTikTokImportStatus } from "../store/features/orderSlice";
+import { fetchWporder, fetchShopifyOrders, fetchShopifyOrderByName, fetchSquarespaceOrders, fetchSquarespaceOrderByNumber, resetSquarespaceImportStatus, updateWporder, fetchWixOrders, fetchWixOrderByNumber, resetWixImportStatus, fetchShippoOrders, fetchShippoOrderById, resetShippoImportStatus, fetchSquareOrders, resetSquareImportStatus, fetchTikTokOrders, resetTikTokImportStatus, fetchBigCartelOrders, resetBigCartelImportStatus } from "../store/features/orderSlice";
 type NotificationType = "success" | "info" | "warning" | "error";
 interface NotificationAlertProps {
   type: NotificationType;
@@ -1898,6 +1898,191 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
             });
           } finally {
             dispatch(resetTikTokImportStatus());
+            setNextSpinning(false);
+          }
+        }
+        // ── Handle Big Cartel orders ──────────────────────────────────────────
+        else if (platformType === 'BigCartel' || platformType === 'Big Cartel') {
+          console.log('=== BIG CARTEL ORDER IMPORT FLOW ===');
+          const accountKey = customerInfo?.data?.account_key;
+
+          if (!accountKey) {
+            notification.error({
+              message: 'Missing Account Key',
+              description: 'No account key found. Please check your account profile or reconnect Big Cartel.',
+            });
+            return;
+          }
+
+          if (!myImport?.start_date || !myImport?.end_date) {
+            notification.warning({
+              message: 'Date Range Required',
+              description: 'Please select a start and end date to import Big Cartel orders.',
+            });
+            return;
+          }
+
+          const startDate = String(myImport.start_date).includes('T')
+            ? String(myImport.start_date)
+            : `${myImport.start_date}T00:00:00Z`;
+          const endDate = String(myImport.end_date).includes('T')
+            ? String(myImport.end_date)
+            : `${myImport.end_date}T23:59:59Z`;
+
+          setNextSpinning(true);
+          try {
+            const result = await dispatch(
+              fetchBigCartelOrders({
+                account_key: accountKey,
+                startDate,
+                endDate,
+                page_limit: 50,
+              })
+            );
+
+            if (fetchBigCartelOrders.rejected.match(result)) {
+              const errPayload: any = result.payload;
+              notification.error({
+                message: 'Big Cartel Import Failed',
+                description:
+                  errPayload?.message ||
+                  (typeof errPayload === 'string' ? errPayload : null) ||
+                  'Failed to fetch Big Cartel orders. Please try again.',
+              });
+              return;
+            }
+
+            const payload: any = result.payload;
+            if (payload?.status === false || payload?.success === false) {
+              notification.error({
+                message: 'Big Cartel Import Failed',
+                description: payload?.message || 'Failed to fetch Big Cartel orders.',
+              });
+              return;
+            }
+
+            const rawOrders: any[] = Array.isArray(payload?.orders)
+              ? payload.orders
+              : Array.isArray(payload?.data?.orders)
+                ? payload.data.orders
+                : Array.isArray(payload?.data)
+                  ? payload.data
+                  : Array.isArray(payload)
+                    ? payload
+                    : [];
+
+            if (rawOrders.length > 0) {
+              const transformedOrders = rawOrders.map((bcOrder: any, orderIndex: number) => {
+                const raw = bcOrder?.attributes ? { id: bcOrder.id, ...bcOrder.attributes } : bcOrder;
+                const orderId = raw.id || raw.number || raw.order_number || orderIndex;
+
+                const rawItems = Array.isArray(raw.order_items)
+                  ? raw.order_items
+                  : Array.isArray(raw.items)
+                    ? raw.items
+                    : Array.isArray(raw.line_items)
+                      ? raw.line_items
+                      : [];
+
+                const orderItems = rawItems.map((item: any, itemIndex: number) => ({
+                  product_order_po: item.product_order_po || `BIGCARTEL_P_${orderIndex}_${itemIndex}`,
+                  product_qty: Number(item.product_qty ?? item.quantity ?? 1) || 1,
+                  product_sku:
+                    item.product_sku ||
+                    item.sku ||
+                    item.product_option_sku ||
+                    item.code ||
+                    String(item.product_id || item.id || ''),
+                  product_title: item.product_title || item.product_name || item.name || item.title || '',
+                  product_guid: item.product_guid || crypto.randomUUID(),
+                }));
+
+                const addr = raw.recipient || raw.shipping_address || raw.shipping || {};
+                const fullBuyerName = raw.buyer_name ? String(raw.buyer_name).trim() : '';
+                const nameParts = fullBuyerName ? fullBuyerName.split(/\s+/) : [];
+                const countryCodeRaw =
+                  addr.country_code ||
+                  addr.country?.code ||
+                  (typeof raw.shipping_country === 'object' ? raw.shipping_country?.code : raw.shipping_country_code) ||
+                  addr.country ||
+                  'US';
+
+                return {
+                  order_po: raw.order_po || `BIGCARTEL_${orderId}`,
+                  order_key: raw.order_key || String(orderId),
+                  recipient: {
+                    first_name: addr.first_name || addr.firstName || raw.shipping_first_name || nameParts[0] || '',
+                    last_name: addr.last_name || addr.lastName || raw.shipping_last_name || nameParts.slice(1).join(' ') || '',
+                    company_name: addr.company_name || addr.company || raw.shipping_company || '',
+                    address_1: addr.address_1 || addr.address1 || addr.street_1 || raw.shipping_address_1 || '',
+                    address_2: addr.address_2 || addr.address2 || addr.street_2 || raw.shipping_address_2 || '',
+                    address_3: addr.address_3 || addr.address3 || '',
+                    city: addr.city || raw.shipping_city || '',
+                    state_code: addr.state_code || addr.state || addr.province_code || raw.shipping_state || '',
+                    province: addr.province || addr.state_name || addr.state || raw.shipping_state || '',
+                    zip_postal_code: addr.zip_postal_code || addr.zip || addr.postal_code || raw.shipping_zip || '',
+                    country_code: String(countryCodeRaw).toUpperCase() || 'US',
+                    phone: addr.phone || raw.buyer_phone || raw.phone || '',
+                    email: addr.email || raw.buyer_email || raw.email || raw.customer_email || '',
+                    address_order_po: addr.address_order_po || '',
+                  },
+                  order_items: orderItems,
+                  order_status: raw.order_status || raw.shipping_status || 'Processing',
+                  shipping_code: raw.shipping_code || 'GD',
+                  source: raw.source || 'bigcartel',
+                  test_mode: raw.test_mode ?? false,
+                };
+              });
+
+              const saveResult = await dispatch(
+                saveShopifyOrder({
+                  account_key: accountKey,
+                  orders: transformedOrders,
+                })
+              );
+
+              if (
+                saveShopifyOrder.rejected.match(saveResult) ||
+                saveResult?.payload?.status === false ||
+                (typeof saveResult?.payload?.statusCode === 'number' && saveResult.payload.statusCode >= 400)
+              ) {
+                notification.error({
+                  message: 'Upload Failed',
+                  description:
+                    saveResult?.payload?.message ||
+                    'Orders were fetched from Big Cartel but could not be uploaded to pending orders. Please try again.',
+                });
+                return;
+              }
+
+              notification.success({
+                message: 'Success',
+                description: getUploadDescription(saveResult, 'Big Cartel', transformedOrders.length),
+              });
+
+              setTimeout(() => {
+                dispatch(resetSaveOrderInfo());
+                dispatch(resetImport());
+                dispatch(updateWporder('' as any));
+                dispatch(clearAllShippingCache());
+                dispatch(clearProductDetails());
+                navigate('/importlist');
+              }, 2000);
+            } else {
+              console.warn('[Big Cartel] No orders extracted from payload:', payload);
+              notification.warning({
+                message: 'No Orders Found',
+                description: payload?.message || 'No Big Cartel orders matched the selected date range.',
+              });
+            }
+          } catch (error) {
+            console.error('Error fetching Big Cartel orders:', error);
+            notification.error({
+              message: 'Error',
+              description: 'An error occurred while fetching Big Cartel orders.',
+            });
+          } finally {
+            dispatch(resetBigCartelImportStatus());
             setNextSpinning(false);
           }
         }

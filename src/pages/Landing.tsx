@@ -119,12 +119,15 @@ const Landing: React.FC = (): JSX.Element => {
   const [wixOrderSync, setWixOrderSync] = useState<boolean>(false);
   const [squarespaceOrderSync, setSquarespaceOrderSync] = useState<boolean>(false);
   const [shopifyOrderSync, setShopifyOrderSync] = useState<boolean>(false);
+  const [ebayOrderSync, setEbayOrderSync] = useState<boolean>(false);
   const [wixOrderSyncLoading, setWixOrderSyncLoading] = useState<boolean>(false);
   const [squarespaceOrderSyncLoading, setSquarespaceOrderSyncLoading] = useState<boolean>(false);
   const [shopifyOrderSyncLoading, setShopifyOrderSyncLoading] = useState<boolean>(false);
+  const [ebayOrderSyncLoading, setEbayOrderSyncLoading] = useState<boolean>(false);
   const [wixOrderSyncDisconnecting, setWixOrderSyncDisconnecting] = useState<boolean>(false);
   const [squarespaceOrderSyncDisconnecting, setSquarespaceOrderSyncDisconnecting] = useState<boolean>(false);
   const [shopifyOrderSyncDisconnecting, setShopifyOrderSyncDisconnecting] = useState<boolean>(false);
+  const [ebayOrderSyncDisconnecting, setEbayOrderSyncDisconnecting] = useState<boolean>(false);
 
   // ── Wix install-first flow (unlisted app → shareable install link) ─────────
   const WIX_APP_INSTALL_URL = "https://wix.to/gCveMPg";
@@ -1642,6 +1645,9 @@ const Landing: React.FC = (): JSX.Element => {
                 if (parsed.isConnected === false || parsed.isConnected === 'false') {
                   isConnected = false;
                 }
+                if (parsed.order_sync !== undefined) {
+                  setEbayOrderSync(parsed.order_sync === true || parsed.order_sync === 'true');
+                }
               } catch (e) {
                 console.error('Error parsing eBay data:', e);
               }
@@ -1740,31 +1746,71 @@ const Landing: React.FC = (): JSX.Element => {
   const ENABLED = ["WooCommerce", "Excel", "Squarespace", "Wix", "Etsy", "Square", "Shopify", "BigCommerce", "TikTok Shop", "eBay", "Big Cartel"];
 
   // ── Order-sync toggle API call ───────────────────────────────────────────
-  const ORDER_SYNC_PLATFORMS: Record<string, boolean> = { Wix: true, Squarespace: true, Shopify: true };
-  const platformToKey: Record<string, string> = { Wix: "wix", Squarespace: "squarespace", Shopify: "shopify" };
+  const ORDER_SYNC_PLATFORMS: Record<string, boolean> = {
+    Wix: true,
+    Squarespace: true,
+    Shopify: true,
+    eBay: true,
+  };
+  const platformToKey: Record<string, string> = {
+    Wix: "wix",
+    Squarespace: "squarespace",
+    Shopify: "shopify",
+    eBay: "ebay",
+  };
+  const orderSyncStateMap: Record<
+    string,
+    {
+      value: boolean;
+      loading: boolean;
+      disconnecting: boolean;
+      setValue: React.Dispatch<React.SetStateAction<boolean>>;
+      setLoading: React.Dispatch<React.SetStateAction<boolean>>;
+      setDisconnecting: React.Dispatch<React.SetStateAction<boolean>>;
+    }
+  > = {
+    Wix: {
+      value: wixOrderSync,
+      loading: wixOrderSyncLoading,
+      disconnecting: wixOrderSyncDisconnecting,
+      setValue: setWixOrderSync,
+      setLoading: setWixOrderSyncLoading,
+      setDisconnecting: setWixOrderSyncDisconnecting,
+    },
+    Squarespace: {
+      value: squarespaceOrderSync,
+      loading: squarespaceOrderSyncLoading,
+      disconnecting: squarespaceOrderSyncDisconnecting,
+      setValue: setSquarespaceOrderSync,
+      setLoading: setSquarespaceOrderSyncLoading,
+      setDisconnecting: setSquarespaceOrderSyncDisconnecting,
+    },
+    Shopify: {
+      value: shopifyOrderSync,
+      loading: shopifyOrderSyncLoading,
+      disconnecting: shopifyOrderSyncDisconnecting,
+      setValue: setShopifyOrderSync,
+      setLoading: setShopifyOrderSyncLoading,
+      setDisconnecting: setShopifyOrderSyncDisconnecting,
+    },
+    eBay: {
+      value: ebayOrderSync,
+      loading: ebayOrderSyncLoading,
+      disconnecting: ebayOrderSyncDisconnecting,
+      setValue: setEbayOrderSync,
+      setLoading: setEbayOrderSyncLoading,
+      setDisconnecting: setEbayOrderSyncDisconnecting,
+    },
+  };
 
   const handleOrderSyncToggle = async (platform: string, newValue: boolean, e: React.MouseEvent) => {
     e.stopPropagation();
     const accountKey = customerInfo?.data?.account_key;
     if (!accountKey) return;
 
-    const setLoading = platform === "Wix"
-      ? setWixOrderSyncLoading
-      : platform === "Squarespace"
-        ? setSquarespaceOrderSyncLoading
-        : setShopifyOrderSyncLoading;
-
-    const setSync = platform === "Wix"
-      ? setWixOrderSync
-      : platform === "Squarespace"
-        ? setSquarespaceOrderSync
-        : setShopifyOrderSync;
-
-    const setDisconnecting = platform === "Wix"
-      ? setWixOrderSyncDisconnecting
-      : platform === "Squarespace"
-        ? setSquarespaceOrderSyncDisconnecting
-        : setShopifyOrderSyncDisconnecting;
+    const syncState = orderSyncStateMap[platform];
+    if (!syncState) return;
+    const { setLoading, setValue: setSync, setDisconnecting } = syncState;
 
     // When turning OFF, play the disconnect burst animation first
     if (!newValue) {
@@ -1930,8 +1976,9 @@ const Landing: React.FC = (): JSX.Element => {
           const isComingSoon = (image.name === "Square" && !SQUARE_ENABLED) || (image.name === "Shopify" && !SHOPIFY_ENABLED) || (image.name === "BigCommerce" && !BIGCOMMERCE_ENABLED) || (image.name === "TikTok Shop" && !TIKTOK_ENABLED) || (image.name === "eBay" && !EBAY_ENABLED) || (image.name === "Big Cartel" && !BIGCARTEL_ENABLED);
           const isConnected = status === "connected";
           const hasOrderSync = ORDER_SYNC_PLATFORMS[image.name] === true;
-          const orderSyncOn = image.name === "Wix" ? wixOrderSync : image.name === "Shopify" ? shopifyOrderSync : squarespaceOrderSync;
-          const orderSyncLoad = image.name === "Wix" ? wixOrderSyncLoading : image.name === "Shopify" ? shopifyOrderSyncLoading : squarespaceOrderSyncLoading;
+          const platformSync = orderSyncStateMap[image.name];
+          const orderSyncOn = platformSync?.value ?? false;
+          const orderSyncLoad = platformSync?.loading ?? false;
           const isVerifying = status === "verifying";
           const isDisconnected = status === "disconnected";
 
@@ -2044,7 +2091,7 @@ const Landing: React.FC = (): JSX.Element => {
                   hasOrderSync={hasOrderSync}
                   orderSyncOn={orderSyncOn}
                   orderSyncLoading={orderSyncLoad}
-                  orderSyncDisconnecting={image.name === "Wix" ? wixOrderSyncDisconnecting : image.name === "Shopify" ? shopifyOrderSyncDisconnecting : squarespaceOrderSyncDisconnecting}
+                  orderSyncDisconnecting={platformSync?.disconnecting ?? false}
                   onOrderSyncToggle={(val, e) => handleOrderSyncToggle(image.name, val, e)}
                   onDisconnected={() => handlePlatformDisconnected(image.name)}
                   isDark={isDark}
