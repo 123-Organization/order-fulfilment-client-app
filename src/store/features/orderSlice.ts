@@ -378,14 +378,42 @@ const uploadInBatches = async (endpoint: string, postData: any, batchSize = 5) =
     const allImported: string[] = [];
     const allSkippedSubmitted: string[] = [];
     const allSkippedPending: string[] = [];
+    const mergedModelState: Record<string, string[]> = {};
+    let firstErrorMessage: string | undefined;
+    let firstErrorStatusCode: number | undefined;
 
-    results.forEach((r: any) => {
+    results.forEach((r: any, batchIndex: number) => {
       if (Array.isArray(r?.imported_order_pos)) allImported.push(...r.imported_order_pos);
       if (Array.isArray(r?.skipped_already_submitted_order_pos)) allSkippedSubmitted.push(...r.skipped_already_submitted_order_pos);
       if (Array.isArray(r?.skipped_already_pending_order_pos)) allSkippedPending.push(...r.skipped_already_pending_order_pos);
+
+      const batchFailed = r?.status === false || (typeof r?.statusCode === "number" && r.statusCode >= 400);
+      if (batchFailed) {
+        if (!firstErrorMessage && typeof r?.message === "string") {
+          firstErrorMessage = r.message;
+        }
+        if (!firstErrorStatusCode && typeof r?.statusCode === "number") {
+          firstErrorStatusCode = r.statusCode;
+        }
+        const batchModelState = r?.modelState || r?.ModelState || r?.error?.modelState || r?.error?.ModelState;
+        if (batchModelState && typeof batchModelState === "object") {
+          const batchOffset = batchIndex * batchSize;
+          Object.entries(batchModelState).forEach(([key, msgs]) => {
+            const offsetKey = key.replace(/orders\[(\d+)\]/, (_, idx) => `orders[${Number(idx) + batchOffset}]`);
+            if (Array.isArray(msgs)) {
+              mergedModelState[offsetKey] = [...(mergedModelState[offsetKey] || []), ...msgs.map(String)];
+            }
+          });
+        }
+      }
     });
 
-    const combinedMessage = `Orders processed: ${allImported.length} imported, ${allSkippedSubmitted.length} skipped (already a submitted order), ${allSkippedPending.length} skipped (already pending)`;
+    const anySucceeded = results.some((r: any) => r?.status === true);
+    const hasErrors = Boolean(firstErrorStatusCode || firstErrorMessage || Object.keys(mergedModelState).length > 0);
+    const combinedMessage =
+      !anySucceeded && firstErrorMessage
+        ? firstErrorMessage
+        : `Orders processed: ${allImported.length} imported, ${allSkippedSubmitted.length} skipped (already a submitted order), ${allSkippedPending.length} skipped (already pending)`;
 
     const merged = {
       // Keep batchResults for any legacy consumers
@@ -396,8 +424,9 @@ const uploadInBatches = async (endpoint: string, postData: any, batchSize = 5) =
       skipped_already_submitted_order_pos: allSkippedSubmitted,
       skipped_already_pending_order_pos: allSkippedPending,
       message: combinedMessage,
-      status: results.some((r: any) => r?.status === true),
-      statusCode: 200,
+      status: anySucceeded,
+      statusCode: !anySucceeded && hasErrors ? (firstErrorStatusCode || 400) : 200,
+      ...(Object.keys(mergedModelState).length > 0 ? { modelState: mergedModelState } : {}),
     };
 
     return merged;

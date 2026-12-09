@@ -105,6 +105,103 @@ const getUploadDescription = (saveResult: any, platform: string, fallbackCount: 
   return `${count} ${platform} order(s) imported successfully`;
 };
 
+const UPLOAD_FIELD_LABELS: Record<string, string> = {
+  first_name: 'recipient first name',
+  last_name: 'recipient last name',
+  company_name: 'company name',
+  address_1: 'street address',
+  address_2: 'address line 2',
+  city: 'city',
+  state_code: 'state/province',
+  province: 'province',
+  zip_postal_code: 'postal code',
+  country_code: 'country',
+  phone: 'phone number',
+  email: 'email',
+  product_sku: 'product SKU',
+  product_qty: 'product quantity',
+  shipping_code: 'shipping method',
+  order_po: 'order number',
+};
+
+const isUploadFailure = (saveResult: any): boolean => {
+  const payload = saveResult?.payload;
+  return Boolean(
+    saveResult?.meta?.requestStatus === 'rejected' ||
+    payload?.status === false ||
+    (typeof payload?.statusCode === 'number' && payload.statusCode >= 400)
+  );
+};
+
+/**
+ * Extracts human-readable validation reasons (such as ASP.NET modelState / ModelState
+ * field errors like `request.orders[0].recipient.last_name`) from an upload error payload.
+ */
+const getUploadErrorDescription = (
+  payloadOrResult: any,
+  orders?: any[],
+  fallback = 'Order(s) could not be uploaded to pending orders. Please try again.'
+): string => {
+  const payload =
+    payloadOrResult?.payload !== undefined ? payloadOrResult.payload : payloadOrResult;
+
+  if (!payload) return fallback;
+  if (typeof payload === 'string') return payload;
+
+  const collectedModelStates: Record<string, unknown> = {};
+  const directModelState =
+    payload.modelState ||
+    payload.ModelState ||
+    payload.error?.modelState ||
+    payload.error?.ModelState;
+
+  if (directModelState && typeof directModelState === 'object') {
+    Object.assign(collectedModelStates, directModelState);
+  } else if (Array.isArray(payload.batchResults)) {
+    payload.batchResults.forEach((batch: any) => {
+      const batchMs =
+        batch?.modelState || batch?.ModelState || batch?.error?.modelState || batch?.error?.ModelState;
+      if (batchMs && typeof batchMs === 'object') {
+        Object.assign(collectedModelStates, batchMs);
+      }
+    });
+  }
+
+  const formattedReasons: string[] = [];
+  Object.entries(collectedModelStates).forEach(([key, rawMsgs]) => {
+    const msgs = Array.isArray(rawMsgs) ? rawMsgs.map(String).filter(Boolean) : rawMsgs ? [String(rawMsgs)] : [];
+    if (msgs.length === 0) return;
+
+    const indexMatch = key.match(/orders\[(\d+)\]/i);
+    const orderIdx = indexMatch ? Number(indexMatch[1]) : -1;
+    const orderPo = orderIdx >= 0 && Array.isArray(orders) ? orders[orderIdx]?.order_po : undefined;
+
+    const fieldKey = key.split('.').pop()?.replace(/\[\d+\]/g, '') || '';
+    const fieldLabel = UPLOAD_FIELD_LABELS[fieldKey];
+    const orderPrefix = orderPo ? `Order #${orderPo}: ` : '';
+    const reasonText = fieldLabel
+      ? `${orderPrefix}Invalid or missing ${fieldLabel} (${msgs.join('; ')})`
+      : `${orderPrefix}${msgs.join('; ')}`;
+
+    if (!formattedReasons.includes(reasonText)) {
+      formattedReasons.push(reasonText);
+    }
+  });
+
+  if (formattedReasons.length > 0) {
+    const visible = formattedReasons.slice(0, 3);
+    const remaining = formattedReasons.length - visible.length;
+    const suffix = remaining > 0 ? ` (+${remaining} more validation issue(s))` : '';
+    return `${visible.join(' | ')}${suffix}`;
+  }
+
+  if (typeof payload.message === 'string' && payload.message.trim()) {
+    return payload.message;
+  }
+
+  return fallback;
+};
+
 // Helper function to validate phone numbers (allows formatted input like "(585) 729-4716")
 const isValidPhone = (phone: string | number | undefined): boolean => {
   if (!phone) return false;
@@ -1468,11 +1565,16 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
                 const saveResult = await dispatch(saveShopifyOrder(sendData));
                 console.log('[Etsy single] saveShopifyOrder result:', saveResult);
 
-                if ((saveResult as any).meta?.requestStatus === 'rejected') {
+                if (isUploadFailure(saveResult)) {
                   notification.error({
                     message: 'Upload Failed',
-                    description: 'Order(s) were fetched from Etsy but could not be uploaded to pending orders. Please try again.',
+                    description: getUploadErrorDescription(
+                      saveResult,
+                      transformedOrders,
+                      'Order(s) were fetched from Etsy but could not be uploaded to pending orders. Please try again.'
+                    ),
                   });
+                  dispatch(resetSaveOrderInfo());
                   return;
                 }
 
@@ -1584,11 +1686,16 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
                 const saveResult = await dispatch(saveShopifyOrder(sendData));
                 console.log('[Etsy] saveShopifyOrder result:', saveResult);
 
-                if ((saveResult as any).meta?.requestStatus === 'rejected') {
+                if (isUploadFailure(saveResult)) {
                   notification.error({
                     message: 'Upload Failed',
-                    description: 'Orders were fetched from Etsy but could not be uploaded to pending orders. Please try again.',
+                    description: getUploadErrorDescription(
+                      saveResult,
+                      transformedOrders,
+                      'Orders were fetched from Etsy but could not be uploaded to pending orders. Please try again.'
+                    ),
                   });
+                  dispatch(resetSaveOrderInfo());
                   return;
                 }
 
@@ -2181,7 +2288,7 @@ const BottomIcon: React.FC<bottomIconProps> = ({ collapsed, setCollapsed }) => {
           openNotificationWithIcon({
             type: "error",
             message: "Error",
-            description: saveOrderInfo.message,
+            description: getUploadErrorDescription(saveOrderInfo),
           });
           setNextSpinning(false);
           !nextVisiable && setNextVisiable(true);
