@@ -15,6 +15,38 @@ interface PopupModalProps {
   onProductCodeUpdate: (orderFullFillmentId: string) => void | Promise<void>;
 }
 
+const extractErrorMessage = (payload: any, fallback: string): string => {
+  if (!payload) return fallback;
+  if (typeof payload === "string") return payload;
+
+  const modelState =
+    payload.ModelState ||
+    payload.modelState ||
+    payload.message?.ModelState ||
+    payload.message?.modelState ||
+    payload.error?.ModelState ||
+    payload.error?.modelState;
+
+  if (modelState && typeof modelState === "object") {
+    const details = Object.values(modelState)
+      .flat()
+      .map((entry) => String(entry).trim())
+      .filter(Boolean);
+    if (details.length > 0) {
+      return details.join(" | ");
+    }
+  }
+
+  const candidate =
+    (typeof payload.message === "string" && payload.message) ||
+    (typeof payload.Message === "string" && payload.Message) ||
+    (typeof payload.message?.Message === "string" && payload.message.Message) ||
+    (typeof payload.error?.Message === "string" && payload.error.Message) ||
+    (typeof payload.error?.message === "string" && payload.error.message);
+
+  return candidate || fallback;
+};
+
 const PopupModal: React.FC<PopupModalProps> = ({
   visible,
   onClose,
@@ -57,7 +89,10 @@ const PopupModal: React.FC<PopupModalProps> = ({
       if (failed) {
         notificationApi.error({
           message: "Failed to Add Product",
-          description: result.payload?.message || "An error occurred while adding the product.",
+          description: extractErrorMessage(
+            result.payload,
+            "An error occurred while adding the product."
+          ),
         });
         return;
       }
