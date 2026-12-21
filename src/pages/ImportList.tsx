@@ -81,6 +81,8 @@ const ImportList: React.FC = () => {
   const fetchedSkusRef = useRef<Set<string>>(new Set());
   // Guard against the main shipping useEffect re-entering while a fetch batch is in-flight
   const shippingFetchInProgressRef = useRef(false);
+  const pendingShippingRefreshRef = useRef(false);
+  const [shippingRefreshNonce, setShippingRefreshNonce] = useState(0);
 
   // Utility function to truncate text with character count control
   const truncateText = (htmlString: string, maxLength: number): string => {
@@ -109,12 +111,14 @@ const ImportList: React.FC = () => {
   const [productCode, setProductCode] = useState(false);
 
   const [orderPostData, setOrderPostData] = useState([]);
-  /** Clear orderPostData AND reset the in-flight shipping guard so the next
-   *  render cycle can trigger a fresh fetch.  Always use this instead of
-   *  calling resetOrderPostData() directly. */
+  /** Trigger a fresh shipping re-check in the main shipping useEffect (and queue
+   *  one if a batch fetch is currently in-flight) after cache invalidation. */
   const resetOrderPostData = () => {
-    shippingFetchInProgressRef.current = false;
     setOrderPostData([]);
+    if (shippingFetchInProgressRef.current) {
+      pendingShippingRefreshRef.current = true;
+    }
+    setShippingRefreshNonce((prev) => prev + 1);
   };
   const [DeleteMessageVisible, setDeleteMessageVisible] = useState(false);
   const [orderFullFillmentId, setOrderFullFillmentId] = useState("");
@@ -654,47 +658,57 @@ const ImportList: React.FC = () => {
 
     setIsRefreshing(true);
 
-    // 1. Fetch fresh data for ONLY this one order so the UI updates immediately.
-    const result = await dispatch(
-      fetchSingleOrderDetails({
-        accountId: customerInfo?.data?.account_id,
-        orderFullFillmentId,
-        account_key: customerInfo?.data?.account_key,
-      })
-    );
+    try {
+      // 1. Fetch fresh data for ONLY this one order so the UI updates immediately.
+      const result = await dispatch(
+        fetchSingleOrderDetails({
+          accountId: customerInfo?.data?.account_id,
+          orderFullFillmentId,
+          account_key: customerInfo?.data?.account_key,
+        })
+      );
 
-    // 2. If the API returned the updated order, find its order_po so we can
-    //    target the shipping-cache invalidation precisely.
-    //    fetchSingleOrderDetails.fulfilled already patches orders.data in-place
-    //    via the reducer, so the list re-renders immediately.
-    let orderPo: string | null = null;
-    if (fetchSingleOrderDetails.fulfilled.match(result)) {
-      const freshOrders: any[] = (result.payload as any)?.data || [];
-      if (freshOrders.length > 0) {
-        orderPo = freshOrders[0]?.order_po ?? null;
+      // 2. If the API returned the updated order, find its order_po so we can
+      //    target the shipping-cache invalidation precisely.
+      //    fetchSingleOrderDetails.fulfilled already patches orders.data in-place
+      //    via the reducer, so the list re-renders immediately.
+      let orderPo: string | null = null;
+      if (fetchSingleOrderDetails.fulfilled.match(result)) {
+        const rawPayloadData = (result.payload as any)?.data;
+        const freshOrders: any[] = Array.isArray(rawPayloadData)
+          ? rawPayloadData
+          : rawPayloadData && typeof rawPayloadData === "object"
+            ? [rawPayloadData]
+            : [];
+        if (freshOrders.length > 0) {
+          orderPo = freshOrders[0]?.order_po ?? null;
+        }
       }
-    }
 
-    // Fallback: look up order_po from current Redux state if the API didn't return it
-    if (!orderPo) {
-      orderPo =
-        orders?.data?.find((o: any) => o.orderFullFillmentId === orderFullFillmentId)
-          ?.order_po ?? null;
-    }
+      // Fallback: look up order_po from current Redux state if the API didn't return it
+      if (!orderPo) {
+        orderPo =
+          orders?.data?.find(
+            (o: any) =>
+              String(o.orderFullFillmentId ?? o.fulfillment_id) === String(orderFullFillmentId)
+          )?.order_po ?? null;
+      }
 
-    // 3. Invalidate ONLY this order's shipping cache entry so the shipping
-    //    useEffect re-fetches just this one (all other cached entries stay intact).
-    if (orderPo) {
-      dispatch(invalidateShippingCacheEntries([orderPo]));
-    } else {
-      // Last resort: can't determine order_po — wipe the whole cache
-      dispatch(clearAllShippingCache());
-      dispatch(removeCurrentOption());
-    }
+      // 3. Invalidate ONLY this order's shipping cache entry so the shipping
+      //    useEffect re-fetches just this one (all other cached entries stay intact).
+      if (orderPo) {
+        dispatch(invalidateShippingCacheEntries([orderPo]));
+      } else {
+        // Last resort: can't determine order_po — wipe the whole cache
+        dispatch(clearAllShippingCache());
+        dispatch(removeCurrentOption());
+      }
 
-    // 4. Clear orderPostData to let the shipping useEffect re-run for cache misses.
-    resetOrderPostData();
-    setIsRefreshing(false);
+      // 4. Clear orderPostData to let the shipping useEffect re-run for cache misses.
+      resetOrderPostData();
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   /**
@@ -1321,9 +1335,13 @@ const ImportList: React.FC = () => {
       } finally {
         shippingFetchInProgressRef.current = false;
         dispatch(setShippingLoading(false));
+        if (pendingShippingRefreshRef.current) {
+          pendingShippingRefreshRef.current = false;
+          setShippingRefreshNonce((prev) => prev + 1);
+        }
       }
     })();
-  }, [orders, dispatch]);
+  }, [orders, dispatch, shippingRefreshNonce]);
 
   // Sole owner of fetchProductDetails calls.
   // product_details is in the deps array so existingSkusInRedux is ALWAYS

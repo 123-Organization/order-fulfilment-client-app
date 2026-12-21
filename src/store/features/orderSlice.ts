@@ -1267,6 +1267,44 @@ export const validateOrders = createAsyncThunk(
   }
 );
 
+const normalizeFulfillmentOrder = (order: any) => {
+  if (!order || typeof order !== "object") return order;
+  return {
+    ...order,
+    orderFullFillmentId: order.orderFullFillmentId ?? order.fulfillment_id,
+  };
+};
+
+const mergeUpdatedOrdersIntoList = (state: OrderState, payloadData: any) => {
+  const incomingList: any[] = Array.isArray(payloadData)
+    ? payloadData
+    : payloadData && typeof payloadData === "object"
+      ? [payloadData]
+      : [];
+
+  if (incomingList.length === 0) return;
+
+  const normalizedIncoming = incomingList.map(normalizeFulfillmentOrder);
+  if (!Array.isArray(state.orders?.data)) {
+    state.orders = { data: normalizedIncoming };
+    return;
+  }
+
+  normalizedIncoming.forEach((freshOrder: any) => {
+    const freshId = freshOrder?.orderFullFillmentId;
+    const idx = state.orders.data.findIndex((o: any) => {
+      const existingId = o?.orderFullFillmentId ?? o?.fulfillment_id;
+      if (freshId != null && existingId != null && String(existingId) === String(freshId)) {
+        return true;
+      }
+      return Boolean(freshOrder?.order_po && o?.order_po === freshOrder.order_po);
+    });
+    if (idx !== -1) {
+      state.orders.data[idx] = { ...state.orders.data[idx], ...freshOrder };
+    }
+  });
+};
+
 export const OrderSlice = createSlice({
   name: "order",
   initialState,
@@ -1510,14 +1548,9 @@ export const OrderSlice = createSlice({
 
     builder.addCase(AddProductToOrder.fulfilled, (state, action) => {
       state.productDataStatus = 'succeeded';
-      // Only update orders if the payload actually contains order data.
-      // If the response is empty we keep the existing orders in place so the
-      // list doesn't flash to the empty-state before the follow-up fetchOrder fires.
-      const payloadData = action.payload?.data;
-      if (Array.isArray(payloadData) && payloadData.length > 0) {
-        state.orders = { data: payloadData };
-      }
-      // Otherwise leave state.orders unchanged — fetchOrder will refresh it shortly.
+      // Update state.orders immediately whether the API returns a single updated
+      // order object (e.g. update-order-by-product) or an array of orders.
+      mergeUpdatedOrdersIntoList(state, action.payload?.data);
     });
 
     builder.addCase(AddProductToOrder.rejected, (state, action) => {
@@ -1544,19 +1577,9 @@ export const OrderSlice = createSlice({
     });
     builder.addCase(fetchSingleOrderDetails.fulfilled, (state, action) => {
       state.order = action.payload;
-      // Also patch the single order into the list so ImportList re-renders
-      // without requiring a full fetchOrder (view-all-orders) call.
-      const freshOrders: any[] = action.payload?.data || [];
-      if (freshOrders.length > 0 && state.orders?.data) {
-        freshOrders.forEach((freshOrder: any) => {
-          const idx = state.orders.data.findIndex(
-            (o: any) => o.orderFullFillmentId === freshOrder.orderFullFillmentId
-          );
-          if (idx !== -1) {
-            state.orders.data[idx] = { ...state.orders.data[idx], ...freshOrder };
-          }
-        });
-      }
+      // Patch the single updated order into state.orders.data (handling both object
+      // and array responses and matching fulfillment_id / orderFullFillmentId).
+      mergeUpdatedOrdersIntoList(state, action.payload?.data);
     }
     );
     builder.addCase(deleteOrder.pending, (state, action) => {

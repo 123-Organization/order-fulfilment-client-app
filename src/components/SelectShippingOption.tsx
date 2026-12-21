@@ -73,7 +73,7 @@ const SelectShippingOption: React.FC<{
     currentOptionRef.current = currentOption;
 
     const shipping_details = useMemo(
-      () => shipping_option?.find((option) => option.order_po === poNumber),
+      () => shipping_option?.find((option) => String(option.order_po) === String(poNumber)),
       [shipping_option, poNumber]
     );
 
@@ -223,7 +223,7 @@ const SelectShippingOption: React.FC<{
       if (!shipping_option || !poNumber) return;
 
       const freshShippingEntry = shipping_option.find(
-        (option: ShippingOption) => option.order_po === poNumber
+        (option: ShippingOption) => String(option.order_po) === String(poNumber)
       );
       if (!freshShippingEntry) return;
 

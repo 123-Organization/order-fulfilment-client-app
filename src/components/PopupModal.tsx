@@ -1,11 +1,10 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { Modal, Button, Input, Spin } from "antd";
 import { LoadingOutlined } from "@ant-design/icons";
 import { useAppDispatch, useAppSelector } from "../store";
-import { AddProductToOrder, fetchOrder, updateValidSKU } from "../store/features/orderSlice";
+import { AddProductToOrder, resetProductDataStatus, updateValidSKU } from "../store/features/orderSlice";
 import { useNotificationContext } from "../context/NotificationContext";
 import { setProductData, clearSelectedImage } from "../store/features/productSlice";
-import { resetOrderStatus } from "../store/features/orderSlice";
 import ImageGalleryModal from "./ImageGalleryModal";
 
 interface PopupModalProps {
@@ -13,7 +12,7 @@ interface PopupModalProps {
   onClose: () => void;
   setProductCode: (productCode: boolean) => void;
   orderFullFillmentId: string;
-  onProductCodeUpdate: (orderFullFillmentId: string) => void;
+  onProductCodeUpdate: (orderFullFillmentId: string) => void | Promise<void>;
 }
 
 const PopupModal: React.FC<PopupModalProps> = ({
@@ -28,12 +27,10 @@ const PopupModal: React.FC<PopupModalProps> = ({
   const productCode = useAppSelector((state) => state.order.productCode);
   const companyinfo = useAppSelector((state) => state.company.company_info);
   const validSKU = useAppSelector((state) => state.order.validSKU);
-  const productDataStatus = useAppSelector((state) => state.order.productDataStatus);
 
   const [inputValue, setInputValue] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [galleryVisible, setGalleryVisible] = useState(false);
-  const isFirstRender = useRef(true);
 
   // Update input value
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -48,9 +45,43 @@ const PopupModal: React.FC<PopupModalProps> = ({
     onClose();
   };
 
-  const handleProductCodeChange = () => {
-    if (!inputValue) return;
+  const submitAddProduct = async (data: any, codeToWhitelist: string) => {
     setIsLoading(true);
+    try {
+      const result: any = await dispatch(AddProductToOrder(data));
+      const failed =
+        !AddProductToOrder.fulfilled.match(result) ||
+        result.payload?.status === false ||
+        (typeof result.payload?.statusCode === "number" && result.payload.statusCode >= 400);
+
+      if (failed) {
+        notificationApi.error({
+          message: "Failed to Add Product",
+          description: result.payload?.message || "An error occurred while adding the product.",
+        });
+        return;
+      }
+
+      if (codeToWhitelist) {
+        dispatch(updateValidSKU([...validSKU, codeToWhitelist]));
+      }
+      notificationApi.success({
+        message: "Product Added",
+        description: "Product has been successfully added to the order.",
+      });
+      dispatch(clearSelectedImage());
+      setInputValue("");
+      onClose();
+      // Only refresh order details / shipping AFTER update-order-by-product has committed
+      await onProductCodeUpdate(orderFullFillmentId);
+    } finally {
+      dispatch(resetProductDataStatus());
+      setIsLoading(false);
+    }
+  };
+
+  const handleProductCodeChange = async () => {
+    if (!inputValue || isLoading) return;
 
     if (inputValue.startsWith("AP")) {
       // Direct SKU code – add it straight to the order
@@ -62,27 +93,19 @@ const PopupModal: React.FC<PopupModalProps> = ({
         product_url_thumbnail: [],
         account_key: companyinfo?.data?.account_key,
       };
-      dispatch(AddProductToOrder(data));
-      setTimeout(() => {
-        setInputValue("");
-        dispatch(clearSelectedImage());
-        onProductCodeUpdate(orderFullFillmentId);
-        dispatch(updateValidSKU([...validSKU, inputValue]));
-        setIsLoading(false);
-        onClose();
-      }, 1000);
+      await submitAddProduct(data, inputValue);
     } else {
       // Non-SKU product code — open the image gallery
-      setIsLoading(false);
       setGalleryVisible(true);
     }
   };
 
   // Called when user picks an image in the gallery
-  const handleImageSelected = (image: any) => {
+  const handleImageSelected = async (image: any) => {
+    const code = inputValue;
     const data = {
       skuCode: "",
-      productCode: inputValue,
+      productCode: code,
       orderFullFillmentId,
       pixel_width: image.pix_w || 1200,
       pixel_height: image.pix_h || 900,
@@ -92,45 +115,9 @@ const PopupModal: React.FC<PopupModalProps> = ({
     };
 
     dispatch(setProductData(data));
-    dispatch(AddProductToOrder(data));
-    dispatch(updateValidSKU([...validSKU, inputValue]));
-
-    notificationApi.success({
-      message: "Image Selected",
-      description: `"${image.title}" will be used for this product.`,
-    });
     setGalleryVisible(false);
-    setInputValue("");
-    onProductCodeUpdate(orderFullFillmentId);
-    onClose();
+    await submitAddProduct(data, code);
   };
-
-  // Watch for productDataStatus
-  useEffect(() => {
-    if (productDataStatus === "succeeded") {
-      if (isFirstRender.current) {
-        isFirstRender.current = false;
-        return;
-      }
-      notificationApi.success({
-        message: "Product Added",
-        description: "Product has been successfully added to the order.",
-      });
-      dispatch(updateValidSKU([...validSKU, productCode]));
-      dispatch(clearSelectedImage());
-      onClose();
-      setInputValue("");
-      setIsLoading(false);
-      onProductCodeUpdate(orderFullFillmentId);
-      dispatch(resetOrderStatus());
-    } else if (productDataStatus === "failed") {
-      notificationApi.error({
-        message: "Failed to Add Product",
-        description: "An error occurred while adding the product.",
-      });
-      setIsLoading(false);
-    }
-  }, [productDataStatus]);
 
   // UseEffect to handle changes in productCode
   useEffect(() => {
