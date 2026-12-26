@@ -194,18 +194,6 @@ const ExportModal: React.FC<ExportModalProps> = ({
     // if (imgname === "Excel") {
     //   setOpenExcel(true);
     // }
-    // if (imgname === "WooCommerce") {
-    //   if (!openBtnConnected) {
-    //     dispatch(
-    //       ecommerceConnector({
-    //         account_key: "81de5dba-0300-4988-a1cb-df97dfa4e372"
-    //       })
-    //     );
-    //   }
-    //   else{
-    //     navigate("/importfilter?type=WooCommerce")
-    //   }
-    // }
   };
   useEffect(() => {
     dispatch(updateCompanyInfo({}))
@@ -519,7 +507,7 @@ const ExportModal: React.FC<ExportModalProps> = ({
       if (platform === "WooCommerce" && connectionDetails.woocommerce) {
         const payload = {
           domainName: connectionDetails.woocommerce.domainName,
-          auth_code: "f8df5ecd-6c85-4d2c-a402-676b0556c156",
+          auth_code: config.WOOCOMMERCE_AUTH_CODE,
           productsList,
         };
         response = await fetch(`${BASE}export-to-woocommerce`, {

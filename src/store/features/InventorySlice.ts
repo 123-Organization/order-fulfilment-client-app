@@ -136,7 +136,7 @@ export const exportOrders = createAsyncThunk(
                 args.data = {
 
                         "domainName": args.domainName,
-                        "auth_code": "f8df5ecd-6c85-4d2c-a402-676b0556c156",
+                        "auth_code": config.WOOCOMMERCE_AUTH_CODE,
                         "productsList": args.data
                 }
                 const response = await fetch(`${BASE_URL}export-to-woocommerce`, {

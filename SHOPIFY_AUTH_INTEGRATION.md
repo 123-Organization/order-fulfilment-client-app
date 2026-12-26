@@ -35,8 +35,8 @@ The Shopify authentication now makes a real API call to:
 ```json
 {
   "shop": "store-name.myshopify.com",
-  "access_token": "shpua_xxx...",
-  "account_key": "04129d94-10b5-4d85-b584-584d936c8e73"
+  "access_token": "<shopify_access_token>",
+  "account_key": "<finerworks_account_key>"
 }
 ```
 
@@ -94,9 +94,9 @@ The backend should:
 ### Request (from Frontend):
 ```json
 {
-  "shop": "finerworks-dev-store.myshopify.com",
-  "access_token": "shpua_24a839fa41ed2c3e391bc5abfe357e1f",
-  "account_key": "04129d94-10b5-4d85-b584-584d936c8e73"
+  "shop": "example-store.myshopify.com",
+  "access_token": "<shopify_access_token>",
+  "account_key": "<finerworks_account_key>"
 }
 ```
 

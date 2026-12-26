@@ -1891,7 +1891,14 @@ const Landing: React.FC = (): JSX.Element => {
             type="primary"
             onClick={() => {
               setShowShopifyConnectModal(false);
-              window.location.href = "https://admin.shopify.com/oauth/install_custom_app?client_id=9ee7cc6b8c1a84382149ca350fd90e1e&no_redirect=true&signature=eyJleHBpcmVzX2F0IjoxNzczNDA4MjYwLCJwZXJtYW5lbnRfZG9tYWluIjoiZmluZXJ3b3Jrcy1kZXYtMy5teXNob3BpZnkuY29tIiwiY2xpZW50X2lkIjoiOWVlN2NjNmI4YzFhODQzODIxNDljYTM1MGZkOTBlMWUiLCJwdXJwb3NlIjoiY3VzdG9tX2FwcCIsIm1lcmNoYW50X29yZ2FuaXphdGlvbl9pZCI6MTI4OTY2OTUyfQ%3D%3D--4832b27e6bfe92d776e673ae4f963674bfda836a";
+              if (configs.SHOPIFY_INSTALL_URL) {
+                window.location.href = configs.SHOPIFY_INSTALL_URL;
+              } else {
+                notificationApi.error({
+                  message: "Shopify Configuration Missing",
+                  description: "Shopify install URL is not configured. Please contact support.",
+                });
+              }
             }}
           >
             Connect Store
