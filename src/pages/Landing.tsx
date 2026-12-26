@@ -31,7 +31,7 @@ import { updateOpenSheet } from "../store/features/orderSlice";
 import SpreadSheet from "../components/SpreadSheet";
 import PlatformSettingsModal from "../components/PlatformSettingsModal";
 // Set to true when Shopify integration is fully ready
-const SHOPIFY_ENABLED = true;
+const SHOPIFY_ENABLED = false;
 // Set to true when BigCommerce integration is fully ready
 const BIGCOMMERCE_ENABLED = false;
 // Set to true when Etsy integration is fully ready
