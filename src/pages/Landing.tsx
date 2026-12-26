@@ -31,7 +31,7 @@ import { updateOpenSheet } from "../store/features/orderSlice";
 import SpreadSheet from "../components/SpreadSheet";
 import PlatformSettingsModal from "../components/PlatformSettingsModal";
 // Set to true when Shopify integration is fully ready
-const SHOPIFY_ENABLED = false;
+const SHOPIFY_ENABLED = true;
 // Set to true when BigCommerce integration is fully ready
 const BIGCOMMERCE_ENABLED = false;
 // Set to true when Etsy integration is fully ready
@@ -1891,14 +1891,7 @@ const Landing: React.FC = (): JSX.Element => {
             type="primary"
             onClick={() => {
               setShowShopifyConnectModal(false);
-              if (configs.SHOPIFY_INSTALL_URL) {
-                window.location.href = configs.SHOPIFY_INSTALL_URL;
-              } else {
-                notificationApi.error({
-                  message: "Shopify Configuration Missing",
-                  description: "Shopify install URL is not configured. Please contact support.",
-                });
-              }
+              window.location.href = "https://shpf.finerworks.com/auth/login";
             }}
           >
             Connect Store
